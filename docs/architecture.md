@@ -122,7 +122,11 @@ the browser URL is synchronized with Compose navigation without making Ktor a
 required data backend. See [Web platform architecture](web-architecture.md).
 
 The Library and Assistant paper shelf contain only explicitly saved items:
-manual additions, **Save to Library**, or **Keep** in guided review. Graph seed
+manual additions, **Save to Library**, or **Keep** in guided review. Guided Review
+can ask the local research agent to classify a selected paper's references and
+citing papers against a structured focus (context, language, application domain,
+keywords, and details); the agent's unrelated connections are hidden from the
+graph without saving them to the Library. Graph seed
 selection and automatic reference/citation expansion do not save Library items.
 Graph discovery metadata is stored in `ResearchGraph.discoveredPapers` alongside
 the graph's connections so reopening a graph does not require polluting the

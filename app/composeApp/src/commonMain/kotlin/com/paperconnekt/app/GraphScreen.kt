@@ -270,6 +270,7 @@ fun GraphCanvasScreen(
                 isSaving = false
             },
             openAlexKey = openAlexKey,
+            secretStore = secretStore,
         )
     }
 

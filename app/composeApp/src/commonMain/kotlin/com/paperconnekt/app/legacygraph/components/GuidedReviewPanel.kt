@@ -16,7 +16,6 @@ import com.paperconnekt.app.resources.filled_info
 import com.paperconnekt.app.resources.filled_insights
 import com.paperconnekt.app.resources.filled_refresh
 import com.paperconnekt.app.resources.filled_task_alt
-import com.paperconnekt.app.resources.filled_tune
 import com.paperconnekt.app.resources.filled_undo
 import org.jetbrains.compose.resources.painterResource
 import com.paperconnekt.app.legacygraph.clipChipInteraction
@@ -42,29 +41,22 @@ import androidx.compose.ui.unit.dp
 import com.paperconnekt.app.legacygraph.ConnectionType
 import com.paperconnekt.app.legacygraph.GuidedAiVerdict
 import com.paperconnekt.app.legacygraph.GuidedRelation
-import com.paperconnekt.app.legacygraph.GuidedReviewDirection
+import com.paperconnekt.app.legacygraph.GuidedReviewFocus
 import com.paperconnekt.app.legacygraph.GuidedReviewState
 import com.paperconnekt.app.legacygraph.GuidedSuggestion
 import com.paperconnekt.app.legacygraph.PaperNode
 import kotlin.math.roundToInt
 import com.paperconnekt.app.resources.all_connections_reviewed
 import com.paperconnekt.app.resources.citations
-import com.paperconnekt.app.resources.citations_and_references
-import com.paperconnekt.app.resources.connections_to_review
 import com.paperconnekt.app.resources.dismiss
 import com.paperconnekt.app.resources.kept_count
 import com.paperconnekt.app.resources.kept_from_paper
 import com.paperconnekt.app.resources.kept_in_graph
 import com.paperconnekt.app.resources.left_count
-import com.paperconnekt.app.resources.manual_browsing_options
 import com.paperconnekt.app.resources.manual_connection_browsing
 import com.paperconnekt.app.resources.next_connections
-import com.paperconnekt.app.resources.papers_per_batch
 import com.paperconnekt.app.resources.references
-import com.paperconnekt.app.resources.references_and_citations
 import com.paperconnekt.app.resources.review_links
-import com.paperconnekt.app.resources.review_settings
-import com.paperconnekt.app.resources.review_settings_subtitle
 import com.paperconnekt.app.resources.review_this_paper
 import com.paperconnekt.app.resources.revisit_skipped
 import com.paperconnekt.app.resources.show_top_connections
@@ -74,11 +66,19 @@ import com.paperconnekt.app.resources.top_connections
 import com.paperconnekt.app.resources.undecided_skip_message
 import com.paperconnekt.app.resources.undo
 import com.paperconnekt.app.resources.working
-
-private val BATCH_SIZES = listOf(3, 5, 10, 100)
+import com.paperconnekt.app.resources.guided_review_ai_description
+import com.paperconnekt.app.resources.guided_review_ai_filter
+import com.paperconnekt.app.resources.guided_review_ai_filtering
+import com.paperconnekt.app.resources.guided_review_application_domain
+import com.paperconnekt.app.resources.guided_review_context
+import com.paperconnekt.app.resources.guided_review_details
+import com.paperconnekt.app.resources.guided_review_keywords
+import com.paperconnekt.app.resources.guided_review_language
+import com.paperconnekt.app.resources.guided_review_focus
+import com.paperconnekt.app.resources.guided_review_ai_discarded
 
 /**
- * Structured research-target scoring for a paper's connections, with optional manual batch browsing.
+ * AI-directed review of a paper's direct references and citing papers.
  */
 @Composable
 fun GuidedReviewPanel(
@@ -89,8 +89,6 @@ fun GuidedReviewPanel(
     onClose: () -> Unit,
     onShowDetails: () -> Unit,
     onShowInsights: () -> Unit,
-    onBatchSizeChanged: (Int) -> Unit,
-    onDirectionChanged: (GuidedReviewDirection) -> Unit = {},
     onShowNext: () -> Unit,
     onKeep: (String) -> Unit,
     onSkip: (String) -> Unit,
@@ -98,7 +96,11 @@ fun GuidedReviewPanel(
     onRevisitSkipped: () -> Unit,
     onReviewPaper: (String) -> Unit,
     onDismissError: () -> Unit,
-    researchTargetContent: @Composable () -> Unit,
+    reviewFocus: GuidedReviewFocus,
+    onReviewFocusChanged: (GuidedReviewFocus) -> Unit,
+    onRunAiReview: () -> Unit,
+    aiFilterError: String? = null,
+    aiFilteredCount: Int? = null,
     modifier: Modifier = Modifier
 ) {
     var showSettings by remember(node.paper.id) { mutableStateOf(true) }
@@ -154,13 +156,14 @@ fun GuidedReviewPanel(
             }
                 item(key = "settings") {
                     GuidedSettings(
-                        review = review,
                         expanded = showSettings,
                         onToggle = { showSettings = !showSettings },
                         isBusy = review.isLoading || isAiBusy,
-                        onBatchSizeChanged = onBatchSizeChanged,
-                        onDirectionChanged = onDirectionChanged,
-                        researchTargetContent = researchTargetContent
+                        reviewFocus = reviewFocus,
+                        onReviewFocusChanged = onReviewFocusChanged,
+                        onRunAiReview = onRunAiReview,
+                        aiFilterError = aiFilterError,
+                        aiFilteredCount = aiFilteredCount,
                     )
                 }
 
@@ -286,13 +289,14 @@ private fun StatPill(text: String, container: Color, content: Color) {
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 private fun GuidedSettings(
-    review: GuidedReviewState,
     expanded: Boolean,
     onToggle: () -> Unit,
     isBusy: Boolean,
-    onBatchSizeChanged: (Int) -> Unit,
-    onDirectionChanged: (GuidedReviewDirection) -> Unit,
-    researchTargetContent: @Composable () -> Unit
+    reviewFocus: GuidedReviewFocus,
+    onReviewFocusChanged: (GuidedReviewFocus) -> Unit,
+    onRunAiReview: () -> Unit,
+    aiFilterError: String?,
+    aiFilteredCount: Int?,
 ) {
     Surface(
         shape = RoundedCornerShape(12.dp),
@@ -305,12 +309,12 @@ private fun GuidedSettings(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(painterResource(Res.drawable.filled_tune), null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                Icon(painterResource(Res.drawable.filled_auto_awesome), null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
                 Spacer(Modifier.width(8.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(stringResource(Res.string.review_settings), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                    Text(stringResource(Res.string.guided_review_focus), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
                     Text(
-                        stringResource(Res.string.review_settings_subtitle, directionLabel(review)),
+                        stringResource(Res.string.guided_review_ai_description),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -324,32 +328,83 @@ private fun GuidedSettings(
             }
             AnimatedVisibility(expanded) {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    researchTargetContent()
-                    HorizontalDivider()
-                    Text(stringResource(Res.string.manual_browsing_options), style = MaterialTheme.typography.titleSmall)
-                    Text(stringResource(Res.string.connections_to_review), style = MaterialTheme.typography.labelMedium)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        GuidedReviewDirection.entries.forEach { direction ->
-                            FilterChip(
-                                selected = review.direction == direction,
-                                onClick = { onDirectionChanged(direction) },
-                                enabled = !isBusy,
-                                label = { Text(directionLabel(direction)) },
-                                modifier = Modifier.clipChipInteraction().interactivePointer(enabled = !isBusy),
-                            )
+                    Text(
+                        stringResource(Res.string.guided_review_focus),
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        stringResource(Res.string.guided_review_ai_description),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = reviewFocus.context,
+                        onValueChange = { onReviewFocusChanged(reviewFocus.copy(context = it)) },
+                        enabled = !isBusy,
+                        label = { Text(stringResource(Res.string.guided_review_context)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().interactivePointer(enabled = !isBusy),
+                    )
+                    OutlinedTextField(
+                        value = reviewFocus.language,
+                        onValueChange = { onReviewFocusChanged(reviewFocus.copy(language = it)) },
+                        enabled = !isBusy,
+                        label = { Text(stringResource(Res.string.guided_review_language)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().interactivePointer(enabled = !isBusy),
+                    )
+                    OutlinedTextField(
+                        value = reviewFocus.applicationDomain,
+                        onValueChange = { onReviewFocusChanged(reviewFocus.copy(applicationDomain = it)) },
+                        enabled = !isBusy,
+                        label = { Text(stringResource(Res.string.guided_review_application_domain)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().interactivePointer(enabled = !isBusy),
+                    )
+                    OutlinedTextField(
+                        value = reviewFocus.keywords,
+                        onValueChange = { onReviewFocusChanged(reviewFocus.copy(keywords = it)) },
+                        enabled = !isBusy,
+                        label = { Text(stringResource(Res.string.guided_review_keywords)) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().interactivePointer(enabled = !isBusy),
+                    )
+                    OutlinedTextField(
+                        value = reviewFocus.details,
+                        onValueChange = { onReviewFocusChanged(reviewFocus.copy(details = it)) },
+                        enabled = !isBusy,
+                        label = { Text(stringResource(Res.string.guided_review_details)) },
+                        minLines = 3,
+                        maxLines = 6,
+                        modifier = Modifier.fillMaxWidth().interactivePointer(enabled = !isBusy),
+                    )
+                    Button(
+                        onClick = onRunAiReview,
+                        enabled = !isBusy && !reviewFocus.isEmpty,
+                        modifier = Modifier.fillMaxWidth().interactivePointer(enabled = !isBusy && !reviewFocus.isEmpty),
+                    ) {
+                        if (isBusy) {
+                            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+                        } else {
+                            Icon(painterResource(Res.drawable.filled_auto_awesome), null, Modifier.size(16.dp))
                         }
+                        Spacer(Modifier.width(8.dp))
+                        Text(stringResource(if (isBusy) Res.string.guided_review_ai_filtering else Res.string.guided_review_ai_filter))
                     }
-                    Text(stringResource(Res.string.papers_per_batch), style = MaterialTheme.typography.labelMedium)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        BATCH_SIZES.forEach { size ->
-                            FilterChip(
-                                selected = review.batchSize == size,
-                                onClick = { onBatchSizeChanged(size) },
-                                enabled = !isBusy,
-                                label = { Text(stringResource(Res.string.top_connections, size)) },
-                                modifier = Modifier.clipChipInteraction().interactivePointer(enabled = !isBusy)
-                            )
-                        }
+                    aiFilteredCount?.let { count ->
+                        Text(
+                            stringResource(Res.string.guided_review_ai_discarded, count),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    aiFilterError?.let { error ->
+                        Text(
+                            error,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
                     }
                 }
             }
@@ -381,7 +436,7 @@ private fun GuidedEmptyState(review: GuidedReviewState) {
         Text(
             if (review.isExhausted)
                 "Revisit skipped papers, or select another paper on the graph to continue."
-            else "Set your research target in Review settings, evaluate all connections, and accept suggestions using the relevance threshold. You can also browse batches manually below.",
+            else "Add your research focus above, then ask the AI agent to discard unrelated citations and references. You can still review the remaining papers manually.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = androidx.compose.ui.text.style.TextAlign.Center
@@ -651,20 +706,6 @@ private fun KeptPapersSection(keptPapers: List<PaperNode>, onReviewPaper: (Strin
             }
         }
     }
-}
-
-@Composable
-private fun directionLabel(direction: GuidedReviewDirection) = when (direction) {
-    GuidedReviewDirection.BOTH -> stringResource(Res.string.references_and_citations)
-    GuidedReviewDirection.REFERENCES -> stringResource(Res.string.references)
-    GuidedReviewDirection.CITATIONS -> stringResource(Res.string.citations)
-}
-
-@Composable
-private fun directionLabel(review: GuidedReviewState) = when (review.direction) {
-    GuidedReviewDirection.BOTH -> stringResource(Res.string.citations_and_references)
-    GuidedReviewDirection.REFERENCES -> stringResource(Res.string.references)
-    GuidedReviewDirection.CITATIONS -> stringResource(Res.string.citations)
 }
 
 private fun paperMeta(node: PaperNode): String = listOfNotNull(

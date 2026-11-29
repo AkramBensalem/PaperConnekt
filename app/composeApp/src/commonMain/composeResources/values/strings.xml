@@ -550,6 +550,16 @@
     <string name="skipped_count">%1$s skipped</string>
     <string name="left_count">%1$s left</string>
     <string name="review_settings_subtitle">%1$s · research target, AI scores and relevance threshold</string>
+    <string name="guided_review_focus">What should this review focus on?</string>
+    <string name="guided_review_ai_description">The AI reads the selected paper and its citations and references, then discards connections that do not match your focus.</string>
+    <string name="guided_review_context">Context</string>
+    <string name="guided_review_language">Language</string>
+    <string name="guided_review_application_domain">Application domain</string>
+    <string name="guided_review_keywords">Keywords</string>
+    <string name="guided_review_details">Details and requirements</string>
+    <string name="guided_review_ai_filter">Ask AI to filter connections</string>
+    <string name="guided_review_ai_filtering">AI is deciding what is related…</string>
+    <string name="guided_review_ai_discarded">%1$s connections discarded as unrelated.</string>
     <string name="manual_browsing_options">Manual browsing options</string>
     <string name="top_connections">Top %1$s</string>
     <string name="references_and_citations">References + citations</string>

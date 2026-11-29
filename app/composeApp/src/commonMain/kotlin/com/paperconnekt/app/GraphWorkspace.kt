@@ -77,6 +77,7 @@ import com.paperconnekt.app.legacygraph.ConnectionType as LegacyConnectionType
 import com.paperconnekt.app.legacygraph.GraphNodeSortOrder
 import com.paperconnekt.app.legacygraph.PaperNode
 import com.paperconnekt.app.legacygraph.GuidedReviewDirection
+import com.paperconnekt.app.legacygraph.GuidedReviewFocus
 import com.paperconnekt.app.legacygraph.GuidedReviewState
 import com.paperconnekt.app.legacygraph.GuidedSuggestion
 import com.paperconnekt.app.legacygraph.GuidedCandidate
@@ -95,6 +96,8 @@ import com.paperconnekt.storage.GraphExpansionDirection
 import com.paperconnekt.storage.OpenAlexGraphProvider
 import com.paperconnekt.storage.OpenAlexPaperSearchProvider
 import com.akram.bensalem.paper.connekt.feature.assistant.providerFailureMessage
+import com.akram.bensalem.paper.connekt.core.aiassistant.AgentRequest
+import com.akram.bensalem.paper.connekt.core.aiassistant.createResearchAgent
 import com.paperconnekt.app.resources.Res
 import com.paperconnekt.app.resources.filled_close
 import com.paperconnekt.app.resources.filled_stars
@@ -102,6 +105,12 @@ import com.paperconnekt.app.resources.arrow_back
 import com.paperconnekt.app.resources.research_graph_empty
 import io.ktor.client.HttpClient
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import com.paperconnekt.secrets.SecretStore
 import com.paperconnekt.app.resources.add_saved_paper
 import com.paperconnekt.app.resources.add_saved_papers
 import com.paperconnekt.app.resources.add_seed
@@ -201,6 +210,7 @@ fun GraphWorkspace(
     onSavePaper: (Paper) -> Unit,
     onError: (String) -> Unit,
     openAlexKey: String? = null,
+    secretStore: SecretStore? = null,
 ) {
     val rankedLoadedConnections = stringResource(Res.string.ranked_loaded_connections)
     val addPaperBeforeLoadingConnections = stringResource(Res.string.add_paper_before_loading_connections)
@@ -244,6 +254,10 @@ fun GraphWorkspace(
     var showFilters by remember(graph.id) { mutableStateOf(false) }
     var guidedKeptIds by remember(graph.id) { mutableStateOf<Set<String>>(emptySet()) }
     var guidedSkippedIds by remember(graph.id) { mutableStateOf<Set<String>>(emptySet()) }
+    var reviewFocus by remember(graph.id, selectedPaperId) { mutableStateOf(GuidedReviewFocus()) }
+    var isAiFiltering by remember(graph.id, selectedPaperId) { mutableStateOf(false) }
+    var aiFilterError by remember(graph.id, selectedPaperId) { mutableStateOf<String?>(null) }
+    var aiFilteredCount by remember(graph.id, selectedPaperId) { mutableStateOf<Int?>(null) }
     var reviewDirection by remember(graph.id, selectedPaperId) { mutableStateOf(GuidedReviewDirection.BOTH) }
     var reviewBatchSize by remember(graph.id, selectedPaperId) { mutableStateOf(5) }
     var showReviewDialog by remember(graph.id) { mutableStateOf(false) }
@@ -252,6 +266,7 @@ fun GraphWorkspace(
     val scope = rememberCoroutineScope()
     val graphProvider = remember(openAlexKey) { OpenAlexGraphProvider(HttpClient(), openAlexKey) }
     val paperSearchProvider = remember(openAlexKey) { OpenAlexPaperSearchProvider(HttpClient(), openAlexKey) }
+    val reviewAgent = remember(secretStore) { createResearchAgent(secretStore) }
 
     val selectedPaper = graphPapers.firstOrNull { it.id == selectedPaperId }
     val selectedNode = selectedPaper?.let { paper ->
@@ -365,6 +380,45 @@ fun GraphWorkspace(
                 updatedAt = kotlinx.datetime.Clock.System.now(),
             )
         )
+    }
+    val runAiGuidedReview: () -> Unit = {
+        val source = selectedPaper
+        val currentReview = guidedReviewState
+        if (source != null && currentReview != null && !reviewFocus.isEmpty && !isAiFiltering) {
+            val candidates = currentReview.candidates
+            val candidateIds = candidates.map { it.node.paper.id }.toSet()
+            isAiFiltering = true
+            aiFilterError = null
+            aiFilteredCount = null
+            scope.launch {
+                runCatching {
+                    reviewAgent.respond(
+                        AgentRequest(
+                            systemPrompt = GUIDED_REVIEW_AI_SYSTEM_PROMPT,
+                            history = emptyList(),
+                            message = guidedReviewPrompt(source, reviewFocus, candidates),
+                            tools = emptyList(),
+                        )
+                    )
+                }.onSuccess { response ->
+                    runCatching { parseGuidedReviewDiscardIds(response) }
+                        .onSuccess { ids ->
+                            val discarded = ids intersect candidateIds
+                            guidedSkippedIds = guidedSkippedIds + discarded
+                            guidedKeptIds = guidedKeptIds - discarded
+                            aiFilteredCount = discarded.size
+                        }
+                        .onFailure { exception ->
+                            aiFilterError = exception.message ?: "The AI returned an unreadable review decision."
+                        }
+                }.onFailure { exception ->
+                    aiFilterError = providerFailureMessage(exception, "AI provider")
+                        ?: exception.message
+                        ?: "The AI review could not be completed."
+                }
+                isAiFiltering = false
+            }
+        }
     }
     val keepPaper: (String) -> Unit = { id ->
         graphPapers.firstOrNull { it.id == id }?.let(onSavePaper)
@@ -928,13 +982,11 @@ fun GraphWorkspace(
                 modifier = Modifier.width(if (compact) 520.dp else 640.dp).heightIn(max = 760.dp),
                 node = selectedNode,
                 review = guidedReviewState,
-                isEvaluating = false,
+                isEvaluating = isAiFiltering,
                 keptPapers = graphPapers.filter { it.id in guidedKeptIds }.map { PaperNode(it) },
                 onClose = { showReviewDialog = false },
                 onShowDetails = { showReviewDialog = false },
                 onShowInsights = { showReviewDialog = false; showInsightsDialog = true },
-                onBatchSizeChanged = { reviewBatchSize = it },
-                onDirectionChanged = { reviewDirection = it },
                 onShowNext = {},
                 onKeep = keepPaper,
                 onSkip = { id -> guidedSkippedIds = guidedSkippedIds + id; guidedKeptIds = guidedKeptIds - id },
@@ -942,7 +994,15 @@ fun GraphWorkspace(
                 onRevisitSkipped = { guidedSkippedIds = emptySet() },
                 onReviewPaper = { selectedPaperId = it },
                 onDismissError = {},
-                researchTargetContent = {},
+                reviewFocus = reviewFocus,
+                onReviewFocusChanged = {
+                    reviewFocus = it
+                    aiFilterError = null
+                    aiFilteredCount = null
+                },
+                onRunAiReview = runAiGuidedReview,
+                aiFilterError = aiFilterError,
+                aiFilteredCount = aiFilteredCount,
             )
         }
     }
@@ -1808,4 +1868,51 @@ private fun graphGuide(graph: ResearchGraph, papers: List<Paper>): String {
             stringResource(Res.string.graph_relationship_summary, graph.connections.size, connectionTypes)
         }
     }
+}
+
+private const val GUIDED_REVIEW_AI_SYSTEM_PROMPT = """
+You are PaperConnekt's guided literature-review agent.
+Decide which direct references and citing papers are unrelated to the user's research focus.
+Use the selected paper as the anchor. Discard a candidate only when its title and abstract do not satisfy
+the focus requirements; do not discard a paper merely because its metadata is incomplete.
+Return JSON only, with this exact shape:
+{"discard_ids":["candidate-id"],"keep_ids":["candidate-id"]}
+Use only candidate IDs supplied by the user. Do not invent IDs and do not include explanations outside the JSON.
+"""
+
+private fun guidedReviewPrompt(
+    source: Paper,
+    focus: GuidedReviewFocus,
+    candidates: List<GuidedCandidate>,
+): String = buildString {
+    appendLine("Research focus:")
+    appendLine(focus.toPrompt())
+    appendLine()
+    appendLine("Selected paper:")
+    appendLine("ID: ${source.id}")
+    appendLine("Title: ${source.title}")
+    appendLine("Abstract: ${source.abstractText.orEmpty().take(2_000)}")
+    appendLine()
+    appendLine("Direct connections to classify:")
+    candidates.forEach { candidate ->
+        val paper = candidate.node.paper
+        appendLine("---")
+        appendLine("ID: ${paper.id}")
+        appendLine("Relation: ${candidate.relation.name.lowercase()}")
+        appendLine("Title: ${paper.title}")
+        appendLine("Authors: ${paper.authors.take(5).joinToString()}")
+        appendLine("Year: ${paper.year ?: "unknown"}")
+        appendLine("Abstract: ${paper.abstractText.orEmpty().take(1_400)}")
+    }
+}
+
+private fun parseGuidedReviewDiscardIds(response: String): Set<String> {
+    val start = response.indexOf('{')
+    val end = response.lastIndexOf('}')
+    require(start >= 0 && end > start) { "The AI returned an unreadable review decision." }
+    val json = Json.parseToJsonElement(response.substring(start, end + 1)).jsonObject
+    val values = json["discard_ids"]?.jsonArray
+        ?: json["discarded_ids"]?.jsonArray
+        ?: error("The AI response did not contain discard_ids.")
+    return values.mapNotNull { it.jsonPrimitive.contentOrNull }.toSet()
 }
