@@ -64,6 +64,7 @@ fun AssistantScreen(
                 onAddNote = viewModel::addNote, onDeleteNote = viewModel::deleteNote,
                 onSendMessage = viewModel::sendMessage, onAddIdea = viewModel::addIdea,
                 onUpdateIdea = viewModel::updateIdea,
+                onDeleteIdea = viewModel::deleteIdea,
                 ideasLoading = state.ideasLoading,
                 ideaError = state.ideaError,
                 ideaBoard = viewModel,

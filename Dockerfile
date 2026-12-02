@@ -3,7 +3,8 @@ FROM ghcr.io/cirruslabs/android-sdk:35 AS build
 WORKDIR /workspace
 COPY . .
 
-RUN ./gradlew --no-daemon \
+RUN sed -i 's/\r$//' gradlew && \
+    ./gradlew --no-daemon \
     :app:web:wasmJsBrowserDistribution \
     :app:webServer:installDist
 

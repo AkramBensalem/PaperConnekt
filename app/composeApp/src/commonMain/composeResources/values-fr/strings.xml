@@ -232,6 +232,9 @@
     <string name="research_notes">Notes de recherche</string>
     <string name="add_note">Ajouter une note</string>
     <string name="idea_board">Tableau d’idées</string>
+    <string name="idea_delete_action">Supprimer l’idée</string>
+    <string name="idea_delete_question">Supprimer cette idée ?</string>
+    <string name="idea_delete_message">« %1$s » sera définitivement supprimée. Cette action est irréversible.</string>
     <string name="create_idea_note">Créez une idée pour commencer une note Markdown pour cet article.</string>
     <string name="idea_title">Titre de l’idée</string>
     <string name="write_idea_markdown">Écrivez votre idée en Markdown…</string>

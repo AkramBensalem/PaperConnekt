@@ -232,6 +232,9 @@
     <string name="research_notes">ملاحظات البحث</string>
     <string name="add_note">إضافة ملاحظة</string>
     <string name="idea_board">لوحة الأفكار</string>
+    <string name="idea_delete_action">حذف الفكرة</string>
+    <string name="idea_delete_question">هل تريد حذف هذه الفكرة؟</string>
+    <string name="idea_delete_message">سيتم حذف «%1$s» نهائيًا. لا يمكن التراجع عن هذا الإجراء.</string>
     <string name="create_idea_note">أنشئ فكرة لبدء ملاحظة Markdown لهذه الورقة.</string>
     <string name="idea_title">عنوان الفكرة</string>
     <string name="write_idea_markdown">اكتب فكرتك بصيغة Markdown…</string>

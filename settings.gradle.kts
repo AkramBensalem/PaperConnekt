@@ -24,29 +24,41 @@ dependencyResolutionManagement {
         google()
         mavenCentral()
         maven("https://maven.pkg.jetbrains.space/public/p/compose/dev")
-        ivy("https://nodejs.org/dist") {
-            name = "Node.js distributions"
-            patternLayout {
-                artifact("v[revision]/[artifact](-v[revision]-[classifier]).[ext]")
+        exclusiveContent {
+            forRepository {
+                ivy("https://nodejs.org/dist") {
+                    name = "Node.js distributions"
+                    patternLayout {
+                        artifact("v[revision]/[artifact](-v[revision]-[classifier]).[ext]")
+                    }
+                    metadataSources { artifact() }
+                }
             }
-            metadataSources { artifact() }
-            content { includeModule("org.nodejs", "node") }
+            filter { includeModule("org.nodejs", "node") }
         }
-        ivy("https://github.com/WebAssembly/binaryen/releases/download") {
-            name = "Binaryen distributions"
-            patternLayout {
-                artifact("version_[revision]/[module]-version_[revision]-[classifier].[ext]")
+        exclusiveContent {
+            forRepository {
+                ivy("https://github.com/WebAssembly/binaryen/releases/download") {
+                    name = "Binaryen distributions"
+                    patternLayout {
+                        artifact("version_[revision]/[module]-version_[revision]-[classifier].[ext]")
+                    }
+                    metadataSources { artifact() }
+                }
             }
-            metadataSources { artifact() }
-            content { includeModule("com.github.webassembly", "binaryen") }
+            filter { includeModule("com.github.webassembly", "binaryen") }
         }
-        ivy("https://github.com/yarnpkg/yarn/releases/download") {
-            name = "Yarn distributions"
-            patternLayout {
-                artifact("v[revision]/[artifact](-v[revision]).[ext]")
+        exclusiveContent {
+            forRepository {
+                ivy("https://github.com/yarnpkg/yarn/releases/download") {
+                    name = "Yarn distributions"
+                    patternLayout {
+                        artifact("v[revision]/[artifact](-v[revision]).[ext]")
+                    }
+                    metadataSources { artifact() }
+                }
             }
-            metadataSources { artifact() }
-            content { includeModule("com.yarnpkg", "yarn") }
+            filter { includeModule("com.yarnpkg", "yarn") }
         }
     }
 }
@@ -60,7 +72,7 @@ include(":plugin:native-api")
 include(":plugin:native-plugins:common")
 include(":plugin:native-plugins:vscode")
 include(":plugin:native-plugins:idea")
-include(":plugin:idea")
+//include(":plugin:idea")
 include(":app:composeApp")
 include(":app:android")
 include(":app:desktop")

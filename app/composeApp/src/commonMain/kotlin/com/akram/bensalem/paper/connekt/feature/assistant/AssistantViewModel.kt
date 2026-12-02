@@ -314,6 +314,11 @@ class AssistantViewModel(
         editIdea(paperId) { updateIdeaNote(paperId, id, title, description, pageColor) }
     }
 
+    fun deleteIdea(id: String) {
+        val paperId = selectedPaperId ?: return
+        editIdea(paperId) { deleteIdeaNote(paperId, id) }
+    }
+
     suspend fun awaitIdeaNotes(paperId: String): List<Idea> {
         require(selectedPaperId == paperId) { "The selected paper has changed." }
         ideaLoadJob?.join()
@@ -343,6 +348,18 @@ class AssistantViewModel(
         idea to ideas.map { if (it.id == id) idea else it }
     }
 
+    suspend fun deleteIdeaNote(paperId: String, id: String) {
+        awaitIdeaNotes(paperId)
+        withContext(NonCancellable) {
+            ideaSaveMutex.withLock {
+                require(selectedPaperId == paperId) { "The selected paper has changed." }
+                val ideas = state.ideas
+                require(ideas.any { it.id == id }) { "No Idea Board note with ID $id." }
+                persistIdeaNotes(paperId, ideas.filterNot { it.id == id })
+            }
+        }
+    }
+
     private suspend fun saveIdeaNote(
         paperId: String, update: (List<Idea>) -> Pair<Idea, List<Idea>>
     ): Idea {
@@ -351,19 +368,23 @@ class AssistantViewModel(
             ideaSaveMutex.withLock {
                 require(selectedPaperId == paperId) { "The selected paper has changed." }
                 val (idea, ideas) = update(state.ideas)
-                try {
-                    ideaNoteStore.save(paperId, ideas)
-                } catch (exception: Exception) {
-                    if (exception is CancellationException) throw exception
-                    if (selectedPaperId == paperId) {
-                        state = state.copy(ideaError = "Could not save idea notes: ${exception.message}")
-                    }
-                    throw exception
-                }
-                if (selectedPaperId == paperId) state = state.copy(ideas = ideas, ideaError = null)
+                persistIdeaNotes(paperId, ideas)
                 idea
             }
         }
+    }
+
+    private suspend fun persistIdeaNotes(paperId: String, ideas: List<Idea>) {
+        try {
+            ideaNoteStore.save(paperId, ideas)
+        } catch (exception: Exception) {
+            if (exception is CancellationException) throw exception
+            if (selectedPaperId == paperId) {
+                state = state.copy(ideaError = "Could not save idea notes: ${exception.message}")
+            }
+            throw exception
+        }
+        if (selectedPaperId == paperId) state = state.copy(ideas = ideas, ideaError = null)
     }
 
     private fun editIdea(paperId: String, edit: suspend () -> Unit) {

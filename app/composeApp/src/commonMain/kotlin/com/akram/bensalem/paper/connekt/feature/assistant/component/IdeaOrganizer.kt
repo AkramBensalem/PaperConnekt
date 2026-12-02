@@ -8,6 +8,7 @@ import com.paperconnekt.app.resources.filled_add
 import com.paperconnekt.app.resources.filled_close
 import com.paperconnekt.app.resources.filled_code
 import com.paperconnekt.app.resources.filled_description
+import com.paperconnekt.app.resources.filled_delete
 import com.paperconnekt.app.resources.filled_format_bold
 import com.paperconnekt.app.resources.filled_format_italic
 import com.paperconnekt.app.resources.filled_format_list_bulleted
@@ -19,6 +20,7 @@ import org.jetbrains.compose.resources.painterResource
 import com.akram.bensalem.bistosh.core.designsystem.component.interactivePointer
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -35,6 +37,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
@@ -46,6 +49,10 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.isSecondaryPressed
+import androidx.compose.ui.input.pointer.pointerInput
 import com.akram.bensalem.paper.connekt.feature.assistant.Idea
 import com.paperconnekt.app.resources.add
 import com.paperconnekt.app.resources.all_changes_saved
@@ -55,6 +62,9 @@ import com.paperconnekt.app.resources.create_idea_note
 import com.paperconnekt.app.resources.create_note
 import com.paperconnekt.app.resources.editing
 import com.paperconnekt.app.resources.idea_board
+import com.paperconnekt.app.resources.idea_delete_action
+import com.paperconnekt.app.resources.idea_delete_message
+import com.paperconnekt.app.resources.idea_delete_question
 import com.paperconnekt.app.resources.idea_editor_hint
 import com.paperconnekt.app.resources.idea_file_name
 import com.paperconnekt.app.resources.idea_title
@@ -75,6 +85,7 @@ fun IdeaOrganizer(
     ideas: List<Idea>,
     onAddIdea: (String, String) -> Unit,
     onUpdateIdea: (String, String, String, String) -> Unit,
+    onDeleteIdea: (String) -> Unit,
     isLoading: Boolean = false,
     error: String? = null,
     headerCollapsed: Boolean = false,
@@ -85,6 +96,7 @@ fun IdeaOrganizer(
     var title by remember { mutableStateOf("") }
     var description by remember { mutableStateOf("") }
     var editingIdea by remember { mutableStateOf<Idea?>(null) }
+    var deletingIdea by remember { mutableStateOf<Idea?>(null) }
     LaunchedEffect(openIdeaId, ideas) {
         ideas.find { it.id == openIdeaId }?.let {
             editingIdea = it
@@ -137,7 +149,11 @@ fun IdeaOrganizer(
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 items(ideas, key = { it.id }) { idea ->
-                    IdeaCard(idea) { editingIdea = idea }
+                    IdeaCard(
+                        idea = idea,
+                        onClick = { editingIdea = idea },
+                        onDelete = { deletingIdea = idea }
+                    )
                 }
             }
         }
@@ -198,37 +214,106 @@ fun IdeaOrganizer(
             }
         )
     }
+
+    deletingIdea?.let { idea ->
+        AlertDialog(
+            onDismissRequest = { deletingIdea = null },
+            title = { Text(stringResource(Res.string.idea_delete_question)) },
+            text = { Text(stringResource(Res.string.idea_delete_message, idea.title)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onDeleteIdea(idea.id)
+                        deletingIdea = null
+                    },
+                    modifier = Modifier.interactivePointer()
+                ) {
+                    Text(stringResource(Res.string.idea_delete_action), color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deletingIdea = null }, modifier = Modifier.interactivePointer()) {
+                    Text(stringResource(Res.string.cancel))
+                }
+            }
+        )
+    }
 }
 
 @Composable
-fun IdeaCard(idea: Idea, onClick: () -> Unit = {}) {
-    Card(
-        onClick = onClick,
-        modifier = Modifier.fillMaxWidth().height(142.dp)
-            .clip(RoundedCornerShape(16.dp)).interactivePointer(),
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = ideaPageColor(idea.pageColor)),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.33f))
-    ) {
-        Column(modifier = Modifier.fillMaxSize().padding(14.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(painterResource(Res.drawable.filled_description), contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary)
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    text = "${idea.title}.md",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1
+fun IdeaCard(idea: Idea, onClick: () -> Unit = {}, onDelete: () -> Unit = {}) {
+    var contextMenuExpanded by remember(idea.id) { mutableStateOf(false) }
+    Box {
+        Card(
+            modifier = Modifier.fillMaxWidth().height(142.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .combinedClickable(
+                    onClick = onClick,
+                    onLongClick = { contextMenuExpanded = true }
                 )
+                .pointerInput(idea.id) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            if (event.type == PointerEventType.Press && event.buttons.isSecondaryPressed) {
+                                event.changes.forEach { it.consume() }
+                                contextMenuExpanded = true
+                            }
+                        }
+                    }
+                },
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = ideaPageColor(idea.pageColor)),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.33f))
+        ) {
+            Column(modifier = Modifier.fillMaxSize().padding(14.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(painterResource(Res.drawable.filled_description), contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "${idea.title}.md",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                if (idea.description.isBlank()) {
+                    Text(
+                        text = "Empty Markdown note — click to start writing.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 4
+                    )
+                } else {
+                    ChatMarkdown(
+                        text = idea.description,
+                        modifier = Modifier.fillMaxWidth().weight(1f).clipToBounds(),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        compact = true
+                    )
+                }
             }
-            Spacer(Modifier.height(10.dp))
-            Text(
-                text = idea.description.ifBlank { "Empty Markdown note — click to start writing." },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 4
+        }
+        DropdownMenu(
+            expanded = contextMenuExpanded,
+            onDismissRequest = { contextMenuExpanded = false }
+        ) {
+            DropdownMenuItem(
+                text = { Text(stringResource(Res.string.idea_delete_action), color = MaterialTheme.colorScheme.error) },
+                leadingIcon = {
+                    Icon(
+                        painterResource(Res.drawable.filled_delete),
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.error
+                    )
+                },
+                onClick = {
+                    contextMenuExpanded = false
+                    onDelete()
+                }
             )
         }
     }
