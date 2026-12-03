@@ -44,6 +44,7 @@ compose.desktop {
         }
         jvmArgs(splashArgument)
         nativeDistributions {
+            modules("jdk.httpserver")
             appResourcesRootDir.set(project.layout.projectDirectory.dir("src/main/resources"))
             linux {
                 iconFile.set(project.file("src/main/resources/icons/paperconnekt.png"))

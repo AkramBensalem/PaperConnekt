@@ -108,10 +108,6 @@ class PaperAgentViewModel(
 
     /** Loads the saved chats of the open paper once its storage key is known, resuming the most recent one. */
     suspend fun load() {
-        if (!modelLoaded) {
-            selectedModel = ResearchAgentModels.fromId(apiKeysStore.apiKeys.first().researchModel)
-            modelLoaded = true
-        }
         refreshProviderKey()
         val key = workspace.paperStorageKey() ?: return
         saveLock.withLock {
@@ -140,8 +136,9 @@ class PaperAgentViewModel(
     fun unpin() { pinned = null }
 
     fun selectModel(model: ResearchAgentModel) {
-        if (running || model == selectedModel) return
+        if (running || annotationAiRunning || model == selectedModel) return
         selectedModel = model
+        modelLoaded = true
         viewModelScope.launch {
             runCatching {
                 val keys = apiKeysStore.apiKeys.first()
@@ -152,8 +149,12 @@ class PaperAgentViewModel(
     }
 
     suspend fun refreshProviderKey() {
-        val provider = providerName(selectedModel)
         try {
+            if (!modelLoaded) {
+                selectedModel = ResearchAgentModels.fromId(apiKeysStore.apiKeys.first().researchModel)
+                modelLoaded = true
+            }
+            val provider = providerName(selectedModel)
             val key = secretStore?.read(providerSecretKey(selectedModel))?.trim()
             providerKeyAvailable = !key.isNullOrEmpty()
             providerKeyMessage = if (providerKeyAvailable) {
@@ -164,6 +165,7 @@ class PaperAgentViewModel(
         } catch (exception: CancellationException) {
             throw exception
         } catch (exception: Exception) {
+            val provider = providerName(selectedModel)
             Napier.e("Could not check the $provider API key", exception)
             providerKeyAvailable = false
             providerKeyMessage = "Could not check the saved $provider key. Retry after checking Settings."
@@ -182,19 +184,20 @@ class PaperAgentViewModel(
     ) {
         if (annotationAiRunning || selectedText.isBlank()) return
         annotationAiError = null
-        if (!providerKeyAvailable) {
-            annotationAiError = providerKeyMessage
-            return
-        }
         annotationAiRunning = true
         viewModelScope.launch {
             try {
-                val contextPages = if (includePaperContext && !includePageContext) {
+                refreshProviderKey()
+                if (!providerKeyAvailable) {
+                    annotationAiError = providerKeyMessage
+                    return@launch
+                }
+                val contextPages = if (includePaper && !includePage) {
                     null
                 } else {
                     pageContextStart..pageContextEnd
                 }
-                if (includePageContext || includePaperContext) workspace.awaitMarkdown(contextPages)
+                if (includePage || includePaper) workspace.awaitMarkdown(contextPages)
                 val target = workspace.state.target
                 val context = buildString {
                     appendLine("Selected text (always relevant):")

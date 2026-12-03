@@ -1,6 +1,13 @@
 .git
+.github
 .gradle
 .idea
+.kotlin
+docs
+README.md
+node_modules
+**/node_modules
+kotlin-js-store
 **/build
 build
 local.properties

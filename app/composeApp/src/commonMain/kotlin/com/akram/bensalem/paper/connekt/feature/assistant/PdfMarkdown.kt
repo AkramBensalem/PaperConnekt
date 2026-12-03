@@ -69,7 +69,7 @@ internal fun pagedMarkdown(pages: List<String>): String =
         .joinToString("\n\n")
 
 internal fun pagedMarkdown(pages: Map<Int, String>): String =
-    pages.toSortedMap().entries.joinToString("\n\n") { (index, text) ->
+    pages.entries.sortedBy { it.key }.joinToString("\n\n") { (index, text) ->
         "<!-- paperconnekt:ocr-page $index -->\n\n${text.trim()}"
     }
 

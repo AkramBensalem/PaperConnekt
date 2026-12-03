@@ -69,6 +69,9 @@ import com.paperconnekt.secrets.SecretStore
 import androidx.compose.runtime.LaunchedEffect
 import com.paperconnekt.app.legacygraph.components.GraphRenameDialog
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.datetime.Clock
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
@@ -223,11 +226,15 @@ fun GraphCanvasScreen(
     val graph = graphs.firstOrNull { it.id == graphId }
     var graphBeingRenamed by remember(graphId) { mutableStateOf<ResearchGraph?>(null) }
     var errorMessage by remember(graphId) { mutableStateOf<String?>(null) }
-    var isSaving by remember(graphId) { mutableStateOf(false) }
+    var pendingSaves by remember(graphId) { mutableStateOf(0) }
+    var backAfterSaving by remember(graphId) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     var openAlexKey by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(secretStore) {
         openAlexKey = secretStore.read(SecretKey.OPENALEX)
+    }
+    LaunchedEffect(backAfterSaving, pendingSaves, errorMessage) {
+        if (backAfterSaving && pendingSaves == 0 && errorMessage == null) onBack()
     }
 
     if (graph == null) {
@@ -244,16 +251,26 @@ fun GraphCanvasScreen(
             graph = graph,
             papers = papers,
             compact = maxWidth < 1120.dp,
-            isSaving = isSaving,
+            isSaving = pendingSaves > 0,
             errorMessage = errorMessage,
-            onBack = onBack,
+            onBack = {
+                if (pendingSaves > 0) backAfterSaving = true else onBack()
+            },
             onRename = { graphBeingRenamed = graph },
             onSave = { updatedGraph ->
-                isSaving = true
-                scope.launch {
-                    runCatching { store.saveGraph(updatedGraph) }
-                        .onFailure { errorMessage = it.message ?: "Could not save graph changes." }
-                        .also { isSaving = false }
+                pendingSaves++
+                errorMessage = null
+                // Enter the durable write before navigation can cancel this screen's scope.
+                scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                    withContext(NonCancellable) {
+                        try {
+                            store.saveGraph(updatedGraph)
+                        } catch (exception: Exception) {
+                            errorMessage = exception.message ?: "Could not save graph changes."
+                        } finally {
+                            pendingSaves--
+                        }
+                    }
                 }
             },
             onSavePaper = { paper ->
@@ -267,7 +284,6 @@ fun GraphCanvasScreen(
             },
             onError = {
                 errorMessage = it
-                isSaving = false
             },
             openAlexKey = openAlexKey,
             secretStore = secretStore,
@@ -281,7 +297,8 @@ fun GraphCanvasScreen(
             onSave = { name ->
                 scope.launch {
                     runCatching {
-                        store.saveGraph(renamedGraph.copy(name = name, updatedAt = kotlinx.datetime.Clock.System.now()))
+                        val latest = store.graphs.value.first { it.id == renamedGraph.id }
+                        store.saveGraph(latest.copy(name = name, updatedAt = kotlinx.datetime.Clock.System.now()))
                     }.onFailure {
                         errorMessage = it.message ?: "Could not rename graph."
                     }

@@ -1,10 +1,12 @@
+# syntax=docker/dockerfile:1
 FROM ghcr.io/cirruslabs/android-sdk:35 AS build
 
 WORKDIR /workspace
 COPY . .
 
-RUN sed -i 's/\r$//' gradlew && \
-    ./gradlew --no-daemon \
+RUN --mount=type=cache,target=/root/.gradle,sharing=locked \
+    sed -i 's/\r$//' gradlew && \
+    ./gradlew --no-daemon --build-cache \
     :app:web:wasmJsBrowserDistribution \
     :app:webServer:installDist
 

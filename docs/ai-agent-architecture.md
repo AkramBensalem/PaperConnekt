@@ -134,6 +134,8 @@ flowchart LR
 
 ### 2.4 Streaming and events
 
+The PDF annotation note assistant loads the saved research model and rechecks its provider key on every generation attempt, independently of opening the paper chat panel. A missing or unreadable key is reported before requesting page/paper context or contacting the AI provider; retrying after updating the key in Settings does not require opening chat.
+
 **Implemented:** `ResearchAgent.stream(request): Flow<AgentEvent>` emits `StepStarted`, `TextDelta`, `ToolStarted(callId, name, arguments)`, `ToolFinished(callId, name, ok)`, `Usage(inputTokens, outputTokens)` and `Completed(text)`. `PaperAgentViewModel` collects it: the running bubble streams the text and lists live steps, retrieval tools report the passages they returned, and each reply stores its sources (cited passages first), steps and unverified citations. The collapsible Sources section under a reply opens the source page when clicked. Recorded usage uses provider token counts when the provider reports them, and estimates otherwise.
 
 Planned additions:

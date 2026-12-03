@@ -5,6 +5,13 @@ import com.akram.bensalem.paper.connekt.feature.assistant.FilePaperAgentChatStor
 import com.akram.bensalem.paper.connekt.feature.assistant.Idea
 import com.paperconnekt.domain.model.Paper
 import com.paperconnekt.domain.model.ResearchGraph
+import com.paperconnekt.domain.model.GraphAiDecision
+import com.paperconnekt.domain.model.GraphAiReview
+import com.paperconnekt.domain.model.GraphNodePosition
+import com.paperconnekt.domain.model.GraphReviewFocus
+import com.paperconnekt.domain.model.GraphReviewVerdict
+import com.paperconnekt.app.legacygraph.pendingDecisions
+import com.paperconnekt.app.legacygraph.withReviewDecisions
 import com.paperconnekt.storage.DesktopPdfAttachmentStorage
 import com.paperconnekt.storage.DesktopWorkspaceStorage
 import com.paperconnekt.storage.PersistentResearchStore
@@ -13,6 +20,11 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermissions
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -20,6 +32,102 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class ResearchPersistenceTest {
+    @Test
+    fun aiProposalsOverridesFocusAndAppliedFiltersSurviveReopeningAndLayoutSaves() = runTest {
+        withTemporaryDirectory { directory ->
+            val storage = DesktopWorkspaceStorage(directory.toFile())
+            val store = PersistentResearchStore(storage)
+            store.initialize()
+            val focus = GraphReviewFocus(
+                context = "Literature review",
+                language = "English",
+                applicationDomain = "Healthcare",
+                keywords = "Transformers",
+                details = "Keep empirical studies.",
+            )
+            val review = GraphAiReview(
+                focus = focus,
+                decisions = listOf(
+                    GraphAiDecision("relevant", GraphReviewVerdict.KEEP, "Fits the requested domain."),
+                    GraphAiDecision("unrelated", GraphReviewVerdict.DISQUALIFY, "Outside the requested domain."),
+                    GraphAiDecision("override", GraphReviewVerdict.DISQUALIFY, "Different application."),
+                ),
+            )
+            val initial = ResearchGraph(
+                id = "graph",
+                name = "Research",
+                paperIds = listOf("seed", "relevant", "unrelated", "override"),
+                seedPaperIds = listOf("seed"),
+                aiReviews = mapOf("seed" to review),
+                guidedReviewContext = focus.context,
+                guidedReviewLanguage = focus.language,
+                guidedReviewApplicationDomain = focus.applicationDomain,
+                guidedReviewKeywords = focus.keywords,
+                guidedReviewDetails = focus.details,
+                minimumCitations = 12,
+                minimumSimilarityPercent = 20,
+                showInterconnections = false,
+                hiddenReferencePaperIds = setOf("relevant"),
+                hiddenCitationPaperIds = setOf("override"),
+            )
+            store.saveGraph(initial)
+            val proposalStore = PersistentResearchStore(storage)
+            proposalStore.initialize()
+            val pending = proposalStore.graphs.value.single()
+            assertEquals(review, pending.aiReviews.getValue("seed"))
+            assertTrue(pending.disqualifiedPaperIds.isEmpty())
+            val overridden = pending.withReviewDecisions(mapOf("override" to GraphReviewVerdict.KEEP))
+            val applied = overridden.withReviewDecisions(overridden.aiReviews.getValue("seed").pendingDecisions())
+            proposalStore.saveGraph(applied)
+            val layoutUpdate = applied.copy(nodePositions = mapOf("relevant" to GraphNodePosition(32f, 48f)))
+            proposalStore.saveGraph(layoutUpdate)
+            val reopened = PersistentResearchStore(storage)
+            reopened.initialize()
+            val restored = reopened.graphs.value.single()
+            assertEquals(layoutUpdate, restored)
+            assertEquals(setOf("unrelated"), restored.disqualifiedPaperIds)
+            assertEquals(setOf("relevant", "override"), restored.guidedKeptPaperIds)
+            assertEquals(0, restored.aiReviews.getValue("seed").pendingCount)
+            assertEquals(GraphReviewVerdict.KEEP, restored.aiReviews.getValue("seed").userDecisions["override"])
+            assertTrue(reopened.papers.value.isEmpty())
+        }
+    }
+
+    @Test
+    fun graphDecisionWriteFinishesWhenInitiatingScreenIsCancelled() = runTest {
+        var content: String? = null
+        val writeStarted = CompletableDeferred<Unit>()
+        val allowWrite = CompletableDeferred<Unit>()
+        val storage = object : WorkspaceStorage {
+            override suspend fun read(): String? = content
+            override suspend fun write(updated: String) {
+                writeStarted.complete(Unit)
+                allowWrite.await()
+                content = updated
+            }
+            override suspend fun quarantineCorruptData() = error("Unexpected corrupt data")
+        }
+        val store = PersistentResearchStore(storage)
+        store.initialize()
+        val graph = ResearchGraph(
+            id = "graph",
+            name = "Research",
+            paperIds = listOf("seed", "discard"),
+            seedPaperIds = listOf("seed"),
+            disqualifiedPaperIds = setOf("discard"),
+        )
+        val screenWrite = launch(start = CoroutineStart.UNDISPATCHED) {
+            withContext(NonCancellable) { store.saveGraph(graph) }
+        }
+        writeStarted.await()
+        screenWrite.cancel()
+        allowWrite.complete(Unit)
+        screenWrite.join()
+        val reopened = PersistentResearchStore(storage)
+        reopened.initialize()
+        assertEquals(graph, reopened.graphs.value.single())
+    }
+
     @Test
     fun discoveredPapersStayInTheirGraphUntilExplicitlySaved() = runTest {
         withTemporaryDirectory { directory ->

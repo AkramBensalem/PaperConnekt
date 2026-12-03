@@ -12,6 +12,19 @@ plugins {
     alias(libs.plugins.kotlin.serialization) apply false
 }
 
+val kotlinStdlibVersion = libs.versions.kotlin.get()
+subprojects {
+    plugins.withId("org.jetbrains.kotlin.multiplatform") {
+        extensions.configure<org.jetbrains.kotlin.gradle.dsl.KotlinMultiplatformExtension> {
+            sourceSets.named("commonMain") {
+                dependencies {
+                    implementation("org.jetbrains.kotlin:kotlin-stdlib:$kotlinStdlibVersion")
+                }
+            }
+        }
+    }
+}
+
 plugins.withType<org.jetbrains.kotlin.gradle.targets.wasm.nodejs.WasmNodeJsRootPlugin> {
     the<org.jetbrains.kotlin.gradle.targets.wasm.nodejs.WasmNodeJsEnvSpec>().downloadBaseUrl.set(null as String?)
 }

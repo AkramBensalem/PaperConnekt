@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.size
@@ -40,6 +41,9 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.InputChip
@@ -76,15 +80,19 @@ import com.paperconnekt.app.legacygraph.LegacyGraphCanvasPanel
 import com.paperconnekt.app.legacygraph.ConnectionType as LegacyConnectionType
 import com.paperconnekt.app.legacygraph.GraphNodeSortOrder
 import com.paperconnekt.app.legacygraph.PaperNode
-import com.paperconnekt.app.legacygraph.GuidedReviewDirection
 import com.paperconnekt.app.legacygraph.GuidedReviewFocus
 import com.paperconnekt.app.legacygraph.GuidedReviewState
-import com.paperconnekt.app.legacygraph.GuidedSuggestion
-import com.paperconnekt.app.legacygraph.GuidedCandidate
 import com.paperconnekt.app.legacygraph.GuidedRelation
-import com.paperconnekt.app.legacygraph.GuidedAiVerdict
 import com.paperconnekt.app.legacygraph.rankGuidedCandidates
-import com.paperconnekt.app.legacygraph.includes
+import com.paperconnekt.app.legacygraph.GUIDED_REVIEW_AI_SYSTEM_PROMPT
+import com.paperconnekt.app.legacygraph.GUIDED_REVIEW_BATCH_SIZE
+import com.paperconnekt.app.legacygraph.guidedReviewPrompt
+import com.paperconnekt.app.legacygraph.parseGuidedReviewDecisions
+import com.paperconnekt.app.legacygraph.pendingDecisions
+import com.paperconnekt.app.legacygraph.withReviewDecisions
+import com.paperconnekt.domain.model.GraphAiDecision
+import com.paperconnekt.domain.model.GraphAiReview
+import com.paperconnekt.domain.model.GraphReviewVerdict
 import com.paperconnekt.app.legacygraph.filterGraph
 import com.paperconnekt.app.legacygraph.components.PaperSidebar
 import com.paperconnekt.app.legacygraph.components.GraphControls
@@ -105,11 +113,7 @@ import com.paperconnekt.app.resources.arrow_back
 import com.paperconnekt.app.resources.research_graph_empty
 import io.ktor.client.HttpClient
 import kotlinx.coroutines.launch
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.coroutines.CancellationException
 import com.paperconnekt.secrets.SecretStore
 import com.paperconnekt.app.resources.add_saved_paper
 import com.paperconnekt.app.resources.add_saved_papers
@@ -171,7 +175,6 @@ import com.paperconnekt.app.resources.no_papers_in_graph
 import com.paperconnekt.app.resources.no_research_papers_query
 import com.paperconnekt.app.resources.openalex_id_missing
 import com.paperconnekt.app.resources.paper_search_failed
-import com.paperconnekt.app.resources.ranked_loaded_connections
 import com.paperconnekt.app.resources.recent
 import com.paperconnekt.app.resources.reference
 import com.paperconnekt.app.resources.related_topic
@@ -196,7 +199,9 @@ import com.paperconnekt.app.resources.select_source_paper
 import com.paperconnekt.app.resources.selected
 import com.paperconnekt.app.resources.shared_reference
 import com.paperconnekt.app.resources.visual_map_empty
+import com.paperconnekt.app.resources.guided_ai_failed_unchanged
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun GraphWorkspace(
     graph: ResearchGraph,
@@ -212,7 +217,6 @@ fun GraphWorkspace(
     openAlexKey: String? = null,
     secretStore: SecretStore? = null,
 ) {
-    val rankedLoadedConnections = stringResource(Res.string.ranked_loaded_connections)
     val addPaperBeforeLoadingConnections = stringResource(Res.string.add_paper_before_loading_connections)
     val couldNotLoadGraphConnections = stringResource(Res.string.could_not_load_graph_connections)
     val couldNotDiscoverGraphConnections = stringResource(Res.string.could_not_discover_graph_connections)
@@ -221,6 +225,7 @@ fun GraphWorkspace(
     val couldNotLoadCitationGraph = stringResource(Res.string.could_not_load_citation_graph)
     val openAlexIdMissing = stringResource(Res.string.openalex_id_missing)
     val selectPaperDifferentTarget = stringResource(Res.string.select_paper_different_target)
+    val reviewFailureUnchanged = stringResource(Res.string.guided_ai_failed_unchanged)
     val graphPapers = (papers + graph.discoveredPapers).distinctBy(Paper::id)
         .filter { it.id in graph.paperIds }
     val availablePapers = papers.filterNot { it.id in graph.paperIds }
@@ -243,26 +248,63 @@ fun GraphWorkspace(
     var connectionDiscoveryProgress by remember(graph.id) { mutableStateOf(0f) }
     var connectionDiscoveryComplete by remember(graph.id) { mutableStateOf(false) }
     var autoExpansionAttempted by remember(graph.id) { mutableStateOf(false) }
-    var showReferences by remember(graph.id) { mutableStateOf(true) }
-    var showCitations by remember(graph.id) { mutableStateOf(true) }
-    var hiddenReferencePaperIds by remember(graph.id) { mutableStateOf<Set<String>>(emptySet()) }
-    var hiddenCitationPaperIds by remember(graph.id) { mutableStateOf<Set<String>>(emptySet()) }
-    var showInterconnections by remember(graph.id) { mutableStateOf(true) }
-    var minimumCitations by remember(graph.id) { mutableStateOf(0) }
-    var maximumCitations by remember(graph.id) { mutableStateOf(Int.MAX_VALUE) }
-    var minimumSimilarityPercent by remember(graph.id) { mutableStateOf(0) }
+    var showReferences by remember(graph.id) { mutableStateOf(graph.filterCited) }
+    var showCitations by remember(graph.id) { mutableStateOf(graph.filterCiting) }
+    var hiddenReferencePaperIds by remember(graph.id) { mutableStateOf(graph.hiddenReferencePaperIds) }
+    var hiddenCitationPaperIds by remember(graph.id) { mutableStateOf(graph.hiddenCitationPaperIds) }
+    var showInterconnections by remember(graph.id) { mutableStateOf(graph.showInterconnections) }
+    var minimumCitations by remember(graph.id) { mutableStateOf(graph.minimumCitations) }
+    var maximumCitations by remember(graph.id) { mutableStateOf(graph.maximumCitations) }
+    var minimumSimilarityPercent by remember(graph.id) { mutableStateOf(graph.minimumSimilarityPercent) }
+    var showDisqualified by remember(graph.id) { mutableStateOf(graph.showDisqualified) }
+    var disqualifiedPaperIds by remember(graph.id) { mutableStateOf(graph.disqualifiedPaperIds) }
     var showFilters by remember(graph.id) { mutableStateOf(false) }
-    var guidedKeptIds by remember(graph.id) { mutableStateOf<Set<String>>(emptySet()) }
-    var guidedSkippedIds by remember(graph.id) { mutableStateOf<Set<String>>(emptySet()) }
-    var reviewFocus by remember(graph.id, selectedPaperId) { mutableStateOf(GuidedReviewFocus()) }
-    var isAiFiltering by remember(graph.id, selectedPaperId) { mutableStateOf(false) }
-    var aiFilterError by remember(graph.id, selectedPaperId) { mutableStateOf<String?>(null) }
-    var aiFilteredCount by remember(graph.id, selectedPaperId) { mutableStateOf<Int?>(null) }
-    var reviewDirection by remember(graph.id, selectedPaperId) { mutableStateOf(GuidedReviewDirection.BOTH) }
-    var reviewBatchSize by remember(graph.id, selectedPaperId) { mutableStateOf(5) }
+    var guidedKeptIds by remember(graph.id) { mutableStateOf(graph.guidedKeptPaperIds) }
+    var aiReviews by remember(graph.id) { mutableStateOf(graph.aiReviews) }
+    var reviewFocus by remember(graph.id) {
+        mutableStateOf(
+            GuidedReviewFocus(
+                context = graph.guidedReviewContext,
+                language = graph.guidedReviewLanguage,
+                applicationDomain = graph.guidedReviewApplicationDomain,
+                keywords = graph.guidedReviewKeywords,
+                details = graph.guidedReviewDetails,
+            )
+        )
+    }
+    var isAiFiltering by remember(graph.id) { mutableStateOf(false) }
+    var aiFilterError by remember(graph.id) { mutableStateOf<String?>(null) }
+    var aiEvaluatedCount by remember(graph.id) { mutableStateOf(0) }
+    var aiReviewSourceId by remember(graph.id) { mutableStateOf<String?>(null) }
+    var aiReviewTotalCount by remember(graph.id) { mutableStateOf(0) }
     var showReviewDialog by remember(graph.id) { mutableStateOf(false) }
     var showInsightsDialog by remember(graph.id) { mutableStateOf(false) }
     var persistedNodePositions by remember(graph.id) { mutableStateOf(graph.nodePositions) }
+    var latestRequestedGraph by remember(graph.id) { mutableStateOf(graph) }
+    LaunchedEffect(graph, isSaving, errorMessage) {
+        if (!isSaving && errorMessage == null) {
+            latestRequestedGraph = graph
+            showReferences = graph.filterCited
+            showCitations = graph.filterCiting
+            minimumCitations = graph.minimumCitations
+            maximumCitations = graph.maximumCitations
+            minimumSimilarityPercent = graph.minimumSimilarityPercent
+            showInterconnections = graph.showInterconnections
+            showDisqualified = graph.showDisqualified
+            disqualifiedPaperIds = graph.disqualifiedPaperIds
+            guidedKeptIds = graph.guidedKeptPaperIds
+            aiReviews = graph.aiReviews
+            hiddenReferencePaperIds = graph.hiddenReferencePaperIds
+            hiddenCitationPaperIds = graph.hiddenCitationPaperIds
+            reviewFocus = GuidedReviewFocus(
+                context = graph.guidedReviewContext,
+                language = graph.guidedReviewLanguage,
+                applicationDomain = graph.guidedReviewApplicationDomain,
+                keywords = graph.guidedReviewKeywords,
+                details = graph.guidedReviewDetails,
+            )
+        }
+    }
     val scope = rememberCoroutineScope()
     val graphProvider = remember(openAlexKey) { OpenAlexGraphProvider(HttpClient(), openAlexKey) }
     val paperSearchProvider = remember(openAlexKey) { OpenAlexPaperSearchProvider(HttpClient(), openAlexKey) }
@@ -291,31 +333,13 @@ fun GraphWorkspace(
             }
         }
         .map { paper -> PaperNode(paper, paper.citationCount ?: 0, LegacyConnectionType.CITED_BY_CENTRAL) }
-    val guidedReviewState = selectedPaper?.let { paper ->
-        val candidates = rankGuidedCandidates(paper.id, graph.toLegacyGraph(graphPapers))
-            .filter { reviewDirection.includes(it.relation) }
-        GuidedReviewState(
-            direction = reviewDirection,
-            batchSize = reviewBatchSize,
-            isQueueLoaded = true,
-                batch = candidates
-                    .filter { it.node.paper.id !in guidedKeptIds && it.node.paper.id !in guidedSkippedIds }
-                    .take(reviewBatchSize)
-                    .map { candidate ->
-                GuidedSuggestion(
-                    candidate = candidate,
-                    reason = rankedLoadedConnections,
-                    aiVerdict = null,
-                )
-            },
-            keptIds = guidedKeptIds,
-            skippedIds = guidedSkippedIds,
-            candidates = candidates,
-            referenceCount = candidates.count { it.relation == GuidedRelation.REFERENCE },
-            citationCount = candidates.count { it.relation == GuidedRelation.CITATION },
-            remainingCount = candidates.count { it.node.paper.id !in guidedKeptIds && it.node.paper.id !in guidedSkippedIds },
-        )
-    }
+    val seedPaperIds = graph.seedPaperIds.ifEmpty { graph.paperIds.firstOrNull()?.let(::listOf).orEmpty() }.toSet()
+    val guidedCandidates = selectedPaper?.let { paper ->
+        rankGuidedCandidates(paper.id, graph.toLegacyGraph(graphPapers))
+            .filter { it.node.paper.id !in seedPaperIds }
+            .sortedBy { it.node.paper.title.lowercase() }
+    }.orEmpty()
+    val selectedAiReview = selectedPaperId?.let { aiReviews[it] }
     val visiblePapers = graphPapers
         .filter {
             val query = paperQuery.trim().lowercase()
@@ -326,16 +350,16 @@ fun GraphWorkspace(
         .let { current -> if (sortByTitle) current.sortedBy { it.title.lowercase() } else current }
     val seedId = graph.seedPaperIds.firstOrNull() ?: graph.paperIds.firstOrNull()
     val legacyFullGraph = graph.toLegacyGraph(graphPapers)
-    val graphInsightsReview = remember(legacyFullGraph, guidedKeptIds, guidedSkippedIds) {
+    val graphInsightsReview = remember(legacyFullGraph, guidedKeptIds, disqualifiedPaperIds) {
         val candidates = seedId?.let { rankGuidedCandidates(it, legacyFullGraph) }.orEmpty()
         GuidedReviewState(
             isQueueLoaded = true,
             keptIds = guidedKeptIds,
-            skippedIds = guidedSkippedIds,
+            skippedIds = disqualifiedPaperIds,
             candidates = candidates,
             referenceCount = candidates.count { it.relation == GuidedRelation.REFERENCE },
             citationCount = candidates.count { it.relation == GuidedRelation.CITATION },
-            remainingCount = candidates.count { it.node.paper.id !in guidedKeptIds && it.node.paper.id !in guidedSkippedIds },
+            remainingCount = candidates.count { it.node.paper.id !in guidedKeptIds && it.node.paper.id !in disqualifiedPaperIds },
         )
     }
     val baseFilteredLegacyGraph = filterGraph(
@@ -346,8 +370,8 @@ fun GraphWorkspace(
         maxCitations = maximumCitations,
         minimumSimilarityPercent = minimumSimilarityPercent,
         showInterconnections = showInterconnections,
-        showDisqualified = false,
-        disqualifiedPaperIds = guidedSkippedIds,
+        showDisqualified = showDisqualified,
+        disqualifiedPaperIds = disqualifiedPaperIds,
     )
     val selectedHiddenIds = buildSet {
         graph.connections
@@ -356,6 +380,7 @@ fun GraphWorkspace(
         graph.connections
             .filter { it.toPaperId in hiddenCitationPaperIds }
             .forEach { add(it.fromPaperId) }
+        removeAll(seedPaperIds)
         selectedPaperId?.let(::remove)
     }
     val filteredLegacyGraph = if (selectedHiddenIds.isEmpty()) {
@@ -372,58 +397,90 @@ fun GraphWorkspace(
     val visibleGraphPapers = visiblePapers.filter { paper -> paper.id in filteredGraphPapers.map { it.id } }
 
     val saveUpdated: (ResearchGraph) -> Unit = { updated ->
-        onSave(
-            updated.copy(
-                // The workspace copy is authoritative; the incoming graph can
-                // be an older snapshot captured before the latest drag.
-                nodePositions = updated.nodePositions + persistedNodePositions,
-                updatedAt = kotlinx.datetime.Clock.System.now(),
-            )
+        // State-only saves must include structural changes already queued for persistence.
+        val base = if (updated === graph) latestRequestedGraph else updated
+        val saved = base.copy(
+            nodePositions = base.nodePositions + persistedNodePositions,
+            filterCiting = showCitations,
+            filterCited = showReferences,
+            minimumCitations = minimumCitations,
+            maximumCitations = maximumCitations,
+            minimumSimilarityPercent = minimumSimilarityPercent,
+            showInterconnections = showInterconnections,
+            showDisqualified = showDisqualified,
+            disqualifiedPaperIds = disqualifiedPaperIds,
+            guidedKeptPaperIds = guidedKeptIds,
+            aiReviews = aiReviews,
+            hiddenReferencePaperIds = hiddenReferencePaperIds,
+            hiddenCitationPaperIds = hiddenCitationPaperIds,
+            guidedReviewContext = reviewFocus.context,
+            guidedReviewLanguage = reviewFocus.language,
+            guidedReviewApplicationDomain = reviewFocus.applicationDomain,
+            guidedReviewKeywords = reviewFocus.keywords,
+            guidedReviewDetails = reviewFocus.details,
+            updatedAt = kotlinx.datetime.Clock.System.now(),
         )
+        latestRequestedGraph = saved
+        onSave(saved)
+    }
+    fun applyReviewDecisions(decisions: Map<String, GraphReviewVerdict?>) {
+        try {
+            val updated = latestRequestedGraph.copy(
+                guidedKeptPaperIds = guidedKeptIds,
+                disqualifiedPaperIds = disqualifiedPaperIds,
+                aiReviews = aiReviews,
+            ).withReviewDecisions(decisions)
+            guidedKeptIds = updated.guidedKeptPaperIds
+            disqualifiedPaperIds = updated.disqualifiedPaperIds
+            aiReviews = updated.aiReviews
+            saveUpdated(updated)
+        } catch (error: IllegalArgumentException) {
+            onError(error.message ?: "Could not apply the review decisions.")
+        }
     }
     val runAiGuidedReview: () -> Unit = {
         val source = selectedPaper
-        val currentReview = guidedReviewState
-        if (source != null && currentReview != null && !reviewFocus.isEmpty && !isAiFiltering) {
-            val candidates = currentReview.candidates
-            val candidateIds = candidates.map { it.node.paper.id }.toSet()
+        if (source != null && guidedCandidates.isNotEmpty() && !reviewFocus.isEmpty && !isAiFiltering) {
+            val candidates = guidedCandidates
+            val focus = reviewFocus
             isAiFiltering = true
             aiFilterError = null
-            aiFilteredCount = null
+            aiEvaluatedCount = 0
+            aiReviewSourceId = source.id
+            aiReviewTotalCount = candidates.size
             scope.launch {
-                runCatching {
-                    reviewAgent.respond(
-                        AgentRequest(
-                            systemPrompt = GUIDED_REVIEW_AI_SYSTEM_PROMPT,
-                            history = emptyList(),
-                            message = guidedReviewPrompt(source, reviewFocus, candidates),
-                            tools = emptyList(),
+                try {
+                    val decisions = mutableListOf<GraphAiDecision>()
+                    candidates.chunked(GUIDED_REVIEW_BATCH_SIZE).forEach { batch ->
+                        val response = reviewAgent.respond(
+                            AgentRequest(
+                                systemPrompt = GUIDED_REVIEW_AI_SYSTEM_PROMPT,
+                                history = emptyList(),
+                                message = guidedReviewPrompt(source, focus, batch),
+                                tools = emptyList(),
+                            )
                         )
-                    )
-                }.onSuccess { response ->
-                    runCatching { parseGuidedReviewDiscardIds(response) }
-                        .onSuccess { ids ->
-                            val discarded = ids intersect candidateIds
-                            guidedSkippedIds = guidedSkippedIds + discarded
-                            guidedKeptIds = guidedKeptIds - discarded
-                            aiFilteredCount = discarded.size
-                        }
-                        .onFailure { exception ->
-                            aiFilterError = exception.message ?: "The AI returned an unreadable review decision."
-                        }
-                }.onFailure { exception ->
-                    aiFilterError = providerFailureMessage(exception, "AI provider")
+                        decisions += parseGuidedReviewDecisions(response, batch.map { it.node.paper.id }.toSet())
+                        aiEvaluatedCount = decisions.size
+                    }
+                    aiReviews = aiReviews + (source.id to GraphAiReview(focus = focus, decisions = decisions.toList()))
+                    saveUpdated(graph)
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (exception: Exception) {
+                    val detail = providerFailureMessage(exception, "AI provider")
                         ?: exception.message
                         ?: "The AI review could not be completed."
+                    aiFilterError = "$reviewFailureUnchanged $detail"
+                } finally {
+                    isAiFiltering = false
                 }
-                isAiFiltering = false
             }
         }
     }
     val keepPaper: (String) -> Unit = { id ->
         graphPapers.firstOrNull { it.id == id }?.let(onSavePaper)
-        guidedKeptIds = guidedKeptIds + id
-        guidedSkippedIds = guidedSkippedIds - id
+        applyReviewDecisions(mapOf(id to GraphReviewVerdict.KEEP))
     }
     val expandGraph: (GraphExpansionDirection) -> Unit = { direction ->
         val source = selectedPaper ?: graphPapers.firstOrNull()
@@ -435,10 +492,10 @@ fun GraphWorkspace(
                 runCatching { graphProvider.expand(source.id, direction) }
                     .onSuccess { expansion ->
                         saveUpdated(
-                            graph.copy(
-                                discoveredPapers = (graph.discoveredPapers + expansion.papers).distinctBy(Paper::id),
-                                paperIds = (graph.paperIds + expansion.papers.map(Paper::id)).distinct(),
-                                connections = (graph.connections + expansion.connections).distinct(),
+                            latestRequestedGraph.copy(
+                                discoveredPapers = (latestRequestedGraph.discoveredPapers + expansion.papers).distinctBy(Paper::id),
+                                paperIds = (latestRequestedGraph.paperIds + expansion.papers.map(Paper::id)).distinct(),
+                                connections = (latestRequestedGraph.connections + expansion.connections).distinct(),
                             ),
                         )
                         if (expansion.papers.isEmpty()) {
@@ -621,6 +678,55 @@ fun GraphWorkspace(
         }
     }
 
+    val paperDetails: @Composable (Modifier) -> Unit = { detailsModifier ->
+        selectedNode?.let { node ->
+            PaperSidebar(
+                modifier = detailsModifier,
+                node = node,
+                isSavedToLibrary = papers.any { it.id == node.paper.id },
+                onSaveToLibrary = { onSavePaper(node.paper) },
+                onClose = { selectedPaperId = null },
+                isDisqualified = node.paper.id in disqualifiedPaperIds,
+                onToggleDisqualified = {
+                    val id = node.paper.id
+                    applyReviewDecisions(mapOf(id to if (id in disqualifiedPaperIds) GraphReviewVerdict.KEEP else GraphReviewVerdict.DISQUALIFY))
+                },
+                onExpand = expandGraph,
+                onRefresh = { expandGraph(com.paperconnekt.storage.GraphExpansionDirection.REFERENCES) },
+                isRefreshing = isExpanding,
+                onLoadConnections = discoverConnections,
+                isLoadingConnections = isDiscoveringConnections,
+                connectionProgress = connectionDiscoveryProgress,
+                connectionDiscoveryComplete = connectionDiscoveryComplete,
+                showReferences = node.paper.id !in hiddenReferencePaperIds,
+                showCitations = node.paper.id !in hiddenCitationPaperIds,
+                onToggleReferences = {
+                    val id = node.paper.id
+                    hiddenReferencePaperIds = if (id in hiddenReferencePaperIds) {
+                        hiddenReferencePaperIds - id
+                    } else {
+                        hiddenReferencePaperIds + id
+                    }
+                    saveUpdated(graph)
+                },
+                onToggleCitations = {
+                    val id = node.paper.id
+                    hiddenCitationPaperIds = if (id in hiddenCitationPaperIds) {
+                        hiddenCitationPaperIds - id
+                    } else {
+                        hiddenCitationPaperIds + id
+                    }
+                    saveUpdated(graph)
+                },
+                onOpenReview = { showReviewDialog = true },
+                onUseAsSeed = { addSeed(node.paper) },
+                canUseAsSeed = node.paper.id !in (graph.seedPaperIds.ifEmpty { graph.paperIds.firstOrNull()?.let(::listOf).orEmpty() }),
+                citedPapers = legacyReferenceNodes,
+                nodeSortOrder = GraphNodeSortOrder.DEFAULT,
+            )
+        }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -647,7 +753,7 @@ fun GraphWorkspace(
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            "${filteredGraphPapers.size} papers  •  ${graph.connections.size} connections",
+                            "${filteredGraphPapers.size} papers  •  ${filteredLegacyGraph.edges.size} connections",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -669,17 +775,44 @@ fun GraphWorkspace(
                     ) {
                         GraphControls(
                             filterCiting = showCitations,
-                            onToggleCiting = { showCitations = !showCitations },
+                            onToggleCiting = {
+                                val value = !showCitations
+                                showCitations = value
+                                saveUpdated(graph)
+                            },
                             filterCited = showReferences,
-                            onToggleCited = { showReferences = !showReferences },
+                            onToggleCited = {
+                                val value = !showReferences
+                                showReferences = value
+                                saveUpdated(graph)
+                            },
                             minCitations = minimumCitations,
-                            onMinCitationsChanged = { minimumCitations = it },
+                            onMinCitationsChanged = {
+                                minimumCitations = it
+                                saveUpdated(graph)
+                            },
                             maxCitations = maximumCitations,
-                            onMaxCitationsChanged = { maximumCitations = it },
+                            onMaxCitationsChanged = {
+                                maximumCitations = it
+                                saveUpdated(graph)
+                            },
                             minimumSimilarityPercent = minimumSimilarityPercent,
-                            onMinimumSimilarityChanged = { minimumSimilarityPercent = it },
+                            onMinimumSimilarityChanged = {
+                                minimumSimilarityPercent = it
+                                saveUpdated(graph)
+                            },
                             showInterconnections = showInterconnections,
-                            onToggleInterconnections = { showInterconnections = !showInterconnections },
+                            onToggleInterconnections = {
+                                val value = !showInterconnections
+                                showInterconnections = value
+                                saveUpdated(graph)
+                            },
+                            showDisqualified = showDisqualified,
+                            onToggleShowDisqualified = {
+                                val value = !showDisqualified
+                                showDisqualified = value
+                                saveUpdated(graph)
+                            },
                             initiallyExpanded = true,
                             embedded = true,
                         )
@@ -707,7 +840,7 @@ fun GraphWorkspace(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        "${filteredGraphPapers.size} papers  •  ${graph.connections.size} connections",
+                        "${filteredGraphPapers.size} papers  •  ${filteredLegacyGraph.edges.size} connections",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -722,17 +855,44 @@ fun GraphWorkspace(
                 ) {
                     GraphControls(
                         filterCiting = showCitations,
-                        onToggleCiting = { showCitations = !showCitations },
+                        onToggleCiting = {
+                            val value = !showCitations
+                            showCitations = value
+                            saveUpdated(graph)
+                        },
                         filterCited = showReferences,
-                        onToggleCited = { showReferences = !showReferences },
+                        onToggleCited = {
+                            val value = !showReferences
+                            showReferences = value
+                            saveUpdated(graph)
+                        },
                         minCitations = minimumCitations,
-                        onMinCitationsChanged = { minimumCitations = it },
+                        onMinCitationsChanged = {
+                            minimumCitations = it
+                            saveUpdated(graph)
+                        },
                         maxCitations = maximumCitations,
-                        onMaxCitationsChanged = { maximumCitations = it },
+                        onMaxCitationsChanged = {
+                            maximumCitations = it
+                            saveUpdated(graph)
+                        },
                         minimumSimilarityPercent = minimumSimilarityPercent,
-                        onMinimumSimilarityChanged = { minimumSimilarityPercent = it },
+                        onMinimumSimilarityChanged = {
+                            minimumSimilarityPercent = it
+                            saveUpdated(graph)
+                        },
                         showInterconnections = showInterconnections,
-                        onToggleInterconnections = { showInterconnections = !showInterconnections },
+                        onToggleInterconnections = {
+                            val value = !showInterconnections
+                            showInterconnections = value
+                            saveUpdated(graph)
+                        },
+                        showDisqualified = showDisqualified,
+                        onToggleShowDisqualified = {
+                            val value = !showDisqualified
+                            showDisqualified = value
+                            saveUpdated(graph)
+                        },
                         initiallyExpanded = true,
                         embedded = true,
                     )
@@ -749,159 +909,47 @@ fun GraphWorkspace(
             GraphStatusCard(message = message, isError = true)
         }
 
-        if (compact) {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                LegacyGraphCanvasPanel(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(360.dp),
-                    graph = graph,
-                    papers = filteredGraphPapers,
-                    selectedPaperId = selectedPaperId,
-                    onSelectPaper = { selectedPaperId = it },
-                    initialNodePositions = persistedNodePositions,
-                    onPositionsChanged = { positions ->
-                        val mergedPositions = persistedNodePositions + positions
-                        if (mergedPositions != persistedNodePositions) {
-                            persistedNodePositions = mergedPositions
-                            saveUpdated(graph.copy(nodePositions = mergedPositions))
-                        }
-                    },
+        // Details overlay the canvas so opening them does not restart its layout.
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+        ) {
+            LegacyGraphCanvasPanel(
+                modifier = Modifier.fillMaxSize(),
+                graph = graph,
+                papers = filteredGraphPapers,
+                selectedPaperId = selectedPaperId,
+                onSelectPaper = { selectedPaperId = it },
+                disqualifiedPaperIds = disqualifiedPaperIds,
+                visibleGraph = filteredLegacyGraph,
+                initialNodePositions = persistedNodePositions,
+                onPositionsChanged = { positions ->
+                    val mergedPositions = persistedNodePositions + positions
+                    if (mergedPositions != persistedNodePositions) {
+                        persistedNodePositions = mergedPositions
+                        saveUpdated(latestRequestedGraph.copy(nodePositions = mergedPositions))
+                    }
+                },
+            )
+            if (graphPapers.isEmpty()) {
+                EmptyGraphStateCard(
+                    modifier = Modifier.align(Alignment.Center),
+                    onClick = { showSeedPicker = true },
                 )
-                if (graphPapers.isEmpty()) {
-                    EmptyGraphStateCard(
-                        modifier = Modifier.align(Alignment.CenterHorizontally),
-                        onClick = { showSeedPicker = true },
-                    )
-                }
-                androidx.compose.animation.AnimatedVisibility(
-                    visible = selectedPaper != null,
-                    enter = fadeIn() + slideInHorizontally { it / 4 },
-                    exit = fadeOut() + slideOutHorizontally { it / 4 },
-                ) {
-                    selectedNode?.let { node ->
-                            PaperSidebar(
-                                node = node,
-                                isSavedToLibrary = papers.any { it.id == node.paper.id },
-                                onSaveToLibrary = { onSavePaper(node.paper) },
-                                onClose = { selectedPaperId = null },
-                                onExpand = expandGraph,
-                                onRefresh = { expandGraph(com.paperconnekt.storage.GraphExpansionDirection.REFERENCES) },
-                                isRefreshing = isExpanding,
-                                onLoadConnections = discoverConnections,
-                                isLoadingConnections = isDiscoveringConnections,
-                                connectionProgress = connectionDiscoveryProgress,
-                                connectionDiscoveryComplete = connectionDiscoveryComplete,
-                                showReferences = selectedPaperId?.let { it !in hiddenReferencePaperIds } ?: true,
-                                showCitations = selectedPaperId?.let { it !in hiddenCitationPaperIds } ?: true,
-                                onToggleReferences = {
-                                    selectedPaperId?.let { id ->
-                                        hiddenReferencePaperIds = if (id in hiddenReferencePaperIds) {
-                                            hiddenReferencePaperIds - id
-                                        } else {
-                                            hiddenReferencePaperIds + id
-                                        }
-                                    }
-                                },
-                                onToggleCitations = {
-                                    selectedPaperId?.let { id ->
-                                        hiddenCitationPaperIds = if (id in hiddenCitationPaperIds) {
-                                            hiddenCitationPaperIds - id
-                                        } else {
-                                            hiddenCitationPaperIds + id
-                                        }
-                                    }
-                                },
-                                onOpenReview = { showReviewDialog = true },
-                                onUseAsSeed = { addSeed(node.paper) },
-                                canUseAsSeed = node.paper.id !in (graph.seedPaperIds.ifEmpty { graph.paperIds.firstOrNull()?.let(::listOf).orEmpty() }),
-                                citedPapers = legacyReferenceNodes,
-                                nodeSortOrder = GraphNodeSortOrder.DEFAULT,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                    }
-                    }
-                }
-        } else {
-            // Keep the canvas mounted at one stable size while the paper panel
-            // opens. Resizing/replacing the canvas here used to restart its
-            // layout and made the clicked node disappear briefly.
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
+            }
+            androidx.compose.animation.AnimatedVisibility(
+                visible = !compact && selectedNode != null,
+                enter = fadeIn() + slideInHorizontally { it / 3 },
+                exit = fadeOut() + slideOutHorizontally { it / 3 },
+                modifier = Modifier.align(Alignment.CenterEnd),
             ) {
-                LegacyGraphCanvasPanel(
-                    modifier = Modifier.fillMaxSize(),
-                    graph = graph,
-                    papers = filteredGraphPapers,
-                    selectedPaperId = selectedPaperId,
-                    onSelectPaper = { selectedPaperId = it },
-                    initialNodePositions = persistedNodePositions,
-                    onPositionsChanged = { positions ->
-                        val mergedPositions = persistedNodePositions + positions
-                        if (mergedPositions != persistedNodePositions) {
-                            persistedNodePositions = mergedPositions
-                            saveUpdated(graph.copy(nodePositions = mergedPositions))
-                        }
-                    },
+                paperDetails(
+                    Modifier
+                        .width(360.dp)
+                        .fillMaxHeight(),
                 )
-                if (graphPapers.isEmpty()) {
-                    EmptyGraphStateCard(
-                        modifier = Modifier.align(Alignment.Center),
-                        onClick = { showSeedPicker = true },
-                    )
-                }
-                androidx.compose.animation.AnimatedVisibility(
-                    visible = selectedPaper != null,
-                    enter = fadeIn() + slideInHorizontally { it / 3 },
-                    exit = fadeOut() + slideOutHorizontally { it / 3 },
-                    modifier = Modifier.align(Alignment.CenterEnd),
-                ) {
-                    selectedNode?.let { node ->
-                        PaperSidebar(
-                            modifier = Modifier
-                                .width(360.dp)
-                                .fillMaxHeight(),
-                            node = node,
-                            isSavedToLibrary = papers.any { it.id == node.paper.id },
-                            onSaveToLibrary = { onSavePaper(node.paper) },
-                            onClose = { selectedPaperId = null },
-                            onExpand = expandGraph,
-                            onRefresh = { expandGraph(com.paperconnekt.storage.GraphExpansionDirection.REFERENCES) },
-                            isRefreshing = isExpanding,
-                            onLoadConnections = discoverConnections,
-                            isLoadingConnections = isDiscoveringConnections,
-                            connectionProgress = connectionDiscoveryProgress,
-                            connectionDiscoveryComplete = connectionDiscoveryComplete,
-                            showReferences = selectedPaperId?.let { it !in hiddenReferencePaperIds } ?: true,
-                            showCitations = selectedPaperId?.let { it !in hiddenCitationPaperIds } ?: true,
-                            onToggleReferences = {
-                                selectedPaperId?.let { id ->
-                                    hiddenReferencePaperIds = if (id in hiddenReferencePaperIds) {
-                                        hiddenReferencePaperIds - id
-                                    } else {
-                                        hiddenReferencePaperIds + id
-                                    }
-                                }
-                            },
-                            onToggleCitations = {
-                                selectedPaperId?.let { id ->
-                                    hiddenCitationPaperIds = if (id in hiddenCitationPaperIds) {
-                                        hiddenCitationPaperIds - id
-                                    } else {
-                                        hiddenCitationPaperIds + id
-                                    }
-                                }
-                            },
-                            onOpenReview = { showReviewDialog = true },
-                            onUseAsSeed = { addSeed(node.paper) },
-                            canUseAsSeed = node.paper.id !in (graph.seedPaperIds.ifEmpty { graph.paperIds.firstOrNull()?.let(::listOf).orEmpty() }),
-                            citedPapers = legacyReferenceNodes,
-                            nodeSortOrder = GraphNodeSortOrder.DEFAULT,
-                        )
-                    }
-                }
+            }
                     /* GraphDetailsPanel(
                         graph = graph,
                         papers = visibleGraphPapers,
@@ -937,7 +985,15 @@ fun GraphWorkspace(
                         minimumCitations = minimumCitations,
                         onMinimumCitationsChange = { minimumCitations = it },
                     ) */
-            }
+        }
+    }
+
+    if (compact && selectedNode != null && !showReviewDialog && !showInsightsDialog) {
+        ModalBottomSheet(
+            onDismissRequest = { selectedPaperId = null },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        ) {
+            paperDetails(Modifier.fillMaxWidth().fillMaxHeight(0.9f))
         }
     }
 
@@ -973,36 +1029,39 @@ fun GraphWorkspace(
         )
     }
 
-    if (showReviewDialog && selectedNode != null && guidedReviewState != null) {
+    if (showReviewDialog && selectedNode != null) {
         Dialog(
             onDismissRequest = { showReviewDialog = false },
             properties = DialogProperties(usePlatformDefaultWidth = false),
         ) {
             GuidedReviewPanel(
-                modifier = Modifier.width(if (compact) 520.dp else 640.dp).heightIn(max = 760.dp),
+                modifier = Modifier.safeDrawingPadding().imePadding().padding(12.dp)
+                    .widthIn(max = 720.dp).fillMaxWidth().heightIn(max = 820.dp),
                 node = selectedNode,
-                review = guidedReviewState,
+                candidates = guidedCandidates,
+                aiReview = selectedAiReview,
                 isEvaluating = isAiFiltering,
-                keptPapers = graphPapers.filter { it.id in guidedKeptIds }.map { PaperNode(it) },
+                evaluatedCount = aiEvaluatedCount,
+                evaluationTotalCount = aiReviewTotalCount,
+                evaluationSourceTitle = graphPapers.firstOrNull { it.id == aiReviewSourceId }?.title.orEmpty(),
+                isSaving = isSaving,
+                errorMessage = aiFilterError.takeIf { aiReviewSourceId == selectedPaperId },
+                saveError = errorMessage,
                 onClose = { showReviewDialog = false },
                 onShowDetails = { showReviewDialog = false },
                 onShowInsights = { showReviewDialog = false; showInsightsDialog = true },
-                onShowNext = {},
-                onKeep = keepPaper,
-                onSkip = { id -> guidedSkippedIds = guidedSkippedIds + id; guidedKeptIds = guidedKeptIds - id },
-                onUndo = { id -> guidedKeptIds = guidedKeptIds - id; guidedSkippedIds = guidedSkippedIds - id },
-                onRevisitSkipped = { guidedSkippedIds = emptySet() },
-                onReviewPaper = { selectedPaperId = it },
-                onDismissError = {},
                 reviewFocus = reviewFocus,
                 onReviewFocusChanged = {
                     reviewFocus = it
+                    saveUpdated(graph)
                     aiFilterError = null
-                    aiFilteredCount = null
                 },
                 onRunAiReview = runAiGuidedReview,
-                aiFilterError = aiFilterError,
-                aiFilteredCount = aiFilteredCount,
+                onApplyAll = {
+                    selectedAiReview?.let { applyReviewDecisions(it.pendingDecisions()) }
+                },
+                onResolve = { id, verdict -> applyReviewDecisions(mapOf(id to verdict)) },
+                onRetrySave = { saveUpdated(graph) },
             )
         }
     }
@@ -1014,8 +1073,8 @@ fun GraphWorkspace(
             keptElsewhere = emptySet(),
             onLoad = {},
             onKeep = keepPaper,
-            onSkip = { guidedSkippedIds = guidedSkippedIds + it },
-            onUndo = { guidedKeptIds = guidedKeptIds - it; guidedSkippedIds = guidedSkippedIds - it },
+            onSkip = { applyReviewDecisions(mapOf(it to GraphReviewVerdict.DISQUALIFY)) },
+            onUndo = { applyReviewDecisions(mapOf(it to null)) },
             onDismiss = { showInsightsDialog = false },
             graphTitle = graph.name,
         )
@@ -1868,51 +1927,4 @@ private fun graphGuide(graph: ResearchGraph, papers: List<Paper>): String {
             stringResource(Res.string.graph_relationship_summary, graph.connections.size, connectionTypes)
         }
     }
-}
-
-private const val GUIDED_REVIEW_AI_SYSTEM_PROMPT = """
-You are PaperConnekt's guided literature-review agent.
-Decide which direct references and citing papers are unrelated to the user's research focus.
-Use the selected paper as the anchor. Discard a candidate only when its title and abstract do not satisfy
-the focus requirements; do not discard a paper merely because its metadata is incomplete.
-Return JSON only, with this exact shape:
-{"discard_ids":["candidate-id"],"keep_ids":["candidate-id"]}
-Use only candidate IDs supplied by the user. Do not invent IDs and do not include explanations outside the JSON.
-"""
-
-private fun guidedReviewPrompt(
-    source: Paper,
-    focus: GuidedReviewFocus,
-    candidates: List<GuidedCandidate>,
-): String = buildString {
-    appendLine("Research focus:")
-    appendLine(focus.toPrompt())
-    appendLine()
-    appendLine("Selected paper:")
-    appendLine("ID: ${source.id}")
-    appendLine("Title: ${source.title}")
-    appendLine("Abstract: ${source.abstractText.orEmpty().take(2_000)}")
-    appendLine()
-    appendLine("Direct connections to classify:")
-    candidates.forEach { candidate ->
-        val paper = candidate.node.paper
-        appendLine("---")
-        appendLine("ID: ${paper.id}")
-        appendLine("Relation: ${candidate.relation.name.lowercase()}")
-        appendLine("Title: ${paper.title}")
-        appendLine("Authors: ${paper.authors.take(5).joinToString()}")
-        appendLine("Year: ${paper.year ?: "unknown"}")
-        appendLine("Abstract: ${paper.abstractText.orEmpty().take(1_400)}")
-    }
-}
-
-private fun parseGuidedReviewDiscardIds(response: String): Set<String> {
-    val start = response.indexOf('{')
-    val end = response.lastIndexOf('}')
-    require(start >= 0 && end > start) { "The AI returned an unreadable review decision." }
-    val json = Json.parseToJsonElement(response.substring(start, end + 1)).jsonObject
-    val values = json["discard_ids"]?.jsonArray
-        ?: json["discarded_ids"]?.jsonArray
-        ?: error("The AI response did not contain discard_ids.")
-    return values.mapNotNull { it.jsonPrimitive.contentOrNull }.toSet()
 }

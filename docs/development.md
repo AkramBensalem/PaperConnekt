@@ -38,6 +38,9 @@ Run commands from the repository root:
 ./gradlew :app:android:installDebug
 ./gradlew :plugin:idea:runIde
 
+# Build the IntelliJ plugin ZIP
+./gradlew :plugin:idea:buildPlugin
+
 # Build the web distribution
 ./gradlew :app:web:wasmJsBrowserDistribution
 
@@ -47,6 +50,12 @@ Run commands from the repository root:
 # Package the VS Code extension
 cd plugin/vscode && npm run package
 ```
+
+On Windows, run the Gradle wrapper as `.\gradlew.bat` from the repository root.
+The IntelliJ plugin sandbox is launched with
+`.\gradlew.bat :plugin:idea:runIde`; the distributable plugin ZIP is generated
+under `plugin\idea\build\distributions` with
+`.\gradlew.bat :plugin:idea:buildPlugin`.
 
 The web Docker image combines the Wasm distribution, PDFium runtime assets,
 and Ktor host. See [Installation](installation.md) for the user-facing setup.

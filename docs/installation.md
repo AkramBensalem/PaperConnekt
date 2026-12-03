@@ -36,6 +36,37 @@ docker compose down
 The web target stores workspace data in the browser. The container is only a
 local static asset host; it is not a database or remote service.
 
+The first image build downloads Gradle, JVM toolchains, Kotlin/Wasm, Node.js,
+Yarn, and Binaryen, then compiles and optimizes the shared Compose application.
+It can take several minutes; this is not just copying a static website.
+Docker BuildKit keeps Gradle downloads and the Gradle build cache between
+builds, including failed attempts. Keep Docker's build cache to benefit from
+this reuse. An unchanged image starts without recompilation.
+Application dependencies are resolved from Maven Central and Google before
+the IDE-specific repositories, avoiding unnecessary IDE repository lookups.
+The Kotlin compiler can use up to 4 GiB of heap, in addition to Gradle and
+Binaryen; allow sufficient memory in Docker Desktop.
+
+### Verify the web application without Docker
+
+With the [developer prerequisites](#developer-setup-and-builds) installed, run:
+
+```powershell
+.\gradlew.bat :app:web:wasmJsBrowserDistribution :app:webServer:installDist
+.\gradlew.bat :app:webServer:run
+```
+
+On Linux, use `./gradlew` instead. Open <http://localhost:8080>; the health
+endpoint is <http://localhost:8080/health>. This checks the standalone Wasm
+application and its local asset host before involving Docker Compose.
+For faster UI development, use
+`.\gradlew.bat :app:web:wasmJsBrowserDevelopmentRun`; it avoids the production
+Binaryen optimization step.
+
+The Docker image additionally packages the PDFium worker and runtime required
+for PDF rendering. The standalone Gradle distribution does not currently
+package those additional assets.
+
 ## Option B: build and run from source
 
 Use this option for the native desktop application. It works on supported

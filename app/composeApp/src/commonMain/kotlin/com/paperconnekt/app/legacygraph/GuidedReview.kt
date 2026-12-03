@@ -5,29 +5,7 @@ import kotlinx.serialization.Serializable
 
 enum class GuidedRelation { REFERENCE, CITATION }
 
-data class GuidedReviewFocus(
-    val context: String = "",
-    val language: String = "",
-    val applicationDomain: String = "",
-    val keywords: String = "",
-    val details: String = "",
-) {
-    val isEmpty: Boolean
-        get() = listOf(context, language, applicationDomain, keywords, details).all(String::isBlank)
-
-    fun toPrompt(): String = buildString {
-        fun appendField(label: String, value: String) {
-            value.trim().takeIf(String::isNotEmpty)?.let {
-                append(label).append(": ").appendLine(it)
-            }
-        }
-        appendField("Context", context)
-        appendField("Language", language)
-        appendField("Application domain", applicationDomain)
-        appendField("Keywords", keywords)
-        appendField("Details", details)
-    }.trim()
-}
+typealias GuidedReviewFocus = com.paperconnekt.domain.model.GraphReviewFocus
 
 data class GuidedCandidate(
     val node: PaperNode,

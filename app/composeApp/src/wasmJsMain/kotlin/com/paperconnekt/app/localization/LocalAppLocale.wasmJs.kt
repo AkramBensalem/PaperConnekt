@@ -25,6 +25,6 @@ private fun updateCustomLocale(value: String?) {
         """
         window.__customLocale = value;
         window.dispatchEvent(new Event("languagechange"));
-        """.trimIndent(),
+        """,
     )
 }

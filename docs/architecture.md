@@ -43,6 +43,10 @@ muted violet tertiary accents in both light and dark themes. Header entrance, bu
 and search focus use finite Compose animations (no continuous decorative motion).
 Focused PDF and graph-canvas workspaces retain their task-specific toolbars and
 occupy the full page without the application navigation rail or bottom bar.
+The graph canvas fills the remaining workspace height at every window width.
+Below 1120 dp, selecting a node opens a scrollable, expanded details sheet
+instead of reserving space beneath the canvas. Wider windows retain the
+overlay side panel; opening details never resizes or replaces the canvas.
 On compact Library layouts, **Browse collections** opens the collection picker
 in a dismissible dialog so the header and folder tree do not crowd out papers.
 View filters and header actions wrap rather than truncating on narrow windows.
@@ -122,11 +126,24 @@ the browser URL is synchronized with Compose navigation without making Ktor a
 required data backend. See [Web platform architecture](web-architecture.md).
 
 The Library and Assistant paper shelf contain only explicitly saved items:
-manual additions, **Save to Library**, or **Keep** in guided review. Guided Review
-can ask the local research agent to classify a selected paper's references and
-citing papers against a structured focus (context, language, application domain,
-keywords, and details); the agent's unrelated connections are hidden from the
-graph without saving them to the Library. Graph seed
+manual additions, **Save to Library**, or **Keep** in the insights view. Guided
+Review opens with a structured focus form (context, language, application domain,
+keywords, and details), reused across nodes in the same graph. **Ask AI to filter**
+classifies all loaded non-seed references and citing papers in bounded batches.
+Every proposal includes an explicit AI keep/disqualify verdict and explanation;
+similarity ranking is not presented as an AI decision. Missing, duplicate,
+unknown, or unexplained decisions fail the review without applying partial results.
+The summary shows AI keep/disqualify counts before any graph changes. Users can
+accept all pending proposals or revise them by AI recommendation, accepting or
+overriding each decision. Accepting all preserves individual overrides; undo
+restores a paper to pending and removes its applied graph decision. Reviewing
+or keeping a proposal does not automatically save a paper to the Library.
+Focus, per-source proposals and explanations, user approvals/overrides, kept and
+disqualified IDs, graph filters, and hidden reference/citation branches are
+serialized in `ResearchGraph` and restored after navigation or app restart.
+Only applied disqualifications hide papers; seed papers remain protected.
+All workspace saves include the latest review state, so an asynchronous layout
+or expansion save cannot undo filtering. Graph seed
 selection and automatic reference/citation expansion do not save Library items.
 Graph discovery metadata is stored in `ResearchGraph.discoveredPapers` alongside
 the graph's connections so reopening a graph does not require polluting the

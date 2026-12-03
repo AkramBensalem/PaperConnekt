@@ -68,7 +68,7 @@ fun GraphControls(
     var minCitationsText by remember { mutableStateOf(minCitations.toString()) }
 
     LaunchedEffect(minCitations) {
-        if (minCitationsText.toIntOrNull() != minCitations) {
+        if (minCitationsText.isNotEmpty() && minCitationsText.toIntOrNull() != minCitations) {
             minCitationsText = minCitations.toString()
         }
     }

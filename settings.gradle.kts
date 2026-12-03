@@ -9,7 +9,6 @@ pluginManagement {
         google()
         mavenCentral()
         gradlePluginPortal()
-        maven("https://maven.pkg.jetbrains.space/public/p/compose/dev")
     }
 }
 plugins {
@@ -20,10 +19,9 @@ plugins {
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
-        intellijPlatform { defaultRepositories() }
-        google()
         mavenCentral()
-        maven("https://maven.pkg.jetbrains.space/public/p/compose/dev")
+        google()
+        intellijPlatform { defaultRepositories() }
         exclusiveContent {
             forRepository {
                 ivy("https://nodejs.org/dist") {
@@ -72,7 +70,7 @@ include(":plugin:native-api")
 include(":plugin:native-plugins:common")
 include(":plugin:native-plugins:vscode")
 include(":plugin:native-plugins:idea")
-//include(":plugin:idea")
+include(":plugin:idea")
 include(":app:composeApp")
 include(":app:android")
 include(":app:desktop")

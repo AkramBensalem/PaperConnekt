@@ -15,14 +15,17 @@ fun LegacyGraphCanvasPanel(
     papers: List<Paper>,
     selectedPaperId: String?,
     onSelectPaper: (String?) -> Unit,
+    disqualifiedPaperIds: Set<String> = emptySet(),
     initialNodePositions: Map<String, GraphNodePosition> = emptyMap(),
     onPositionsChanged: (Map<String, GraphNodePosition>) -> Unit = {},
+    visibleGraph: PaperGraph? = null,
 ) {
-    val legacyGraph = graph.toLegacyGraph(papers)
+    val legacyGraph = visibleGraph ?: graph.toLegacyGraph(papers)
     GraphCanvas(
         graph = legacyGraph,
         modifier = modifier,
         selectedNode = legacyGraph.nodes.firstOrNull { it.paper.id == selectedPaperId },
+        disqualifiedPaperIds = disqualifiedPaperIds,
         // GraphCanvas reports null for a background click. Forward it so the
         // workspace can close the details panel with one click outside a node.
         onNodeClick = { node -> onSelectPaper(node?.paper?.id) },
