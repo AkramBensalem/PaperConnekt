@@ -16,7 +16,8 @@ import com.akram.bensalem.paper.connekt.core.aiassistant.ResearchAgent
 import com.akram.bensalem.paper.connekt.core.aiassistant.ResearchAgentModel
 import com.akram.bensalem.paper.connekt.core.aiassistant.ResearchAgentModels
 import com.akram.bensalem.paper.connekt.core.aiassistant.AgentNotConfiguredException
-import com.akram.bensalem.paper.connekt.core.aiassistant.createResearchAgent
+import com.akram.bensalem.paper.connekt.core.aiassistant.AgentCredentials
+import com.akram.bensalem.paper.connekt.core.aiassistant.KoogResearchAgent
 import com.akram.bensalem.paper.connekt.core.settings.ApiKeysStore
 import com.akram.bensalem.paper.connekt.core.settings.createApiKeysStore
 import com.akram.bensalem.paper.connekt.feature.assistant.PaperAgentChatStore
@@ -50,7 +51,13 @@ class GlobalResearchAgentViewModel(
     private val secretStore: SecretStore? = null,
     private val chatStore: PaperAgentChatStore = defaultPaperAgentChatStore(),
     private val apiKeysStore: ApiKeysStore = createApiKeysStore(),
-    private val agent: ResearchAgent = createResearchAgent(secretStore),
+    private val agent: ResearchAgent = KoogResearchAgent({
+        AgentCredentials(
+            openAiKey = secretStore?.read(SecretKey.OPENAI).orEmpty(),
+            mistralKey = secretStore?.read(SecretKey.MISTRAL).orEmpty(),
+            selectedModel = apiKeysStore.apiKeys.first().researchModel,
+        )
+    }),
     private val agentContext: CoroutineContext = kotlinx.coroutines.Dispatchers.Default,
 ) : ViewModel() {
     private val library = PaperLibrary(store)

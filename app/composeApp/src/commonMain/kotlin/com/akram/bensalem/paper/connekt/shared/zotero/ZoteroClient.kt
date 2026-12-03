@@ -7,8 +7,29 @@ import com.akram.bensalem.paper.connekt.shared.zotero.model.zotero.ZoteroCollect
 import com.akram.bensalem.paper.connekt.shared.zotero.model.zotero.ZoteroItem
 import com.akram.bensalem.paper.connekt.shared.zotero.model.zotero.ZoteroGroup
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 
-data class ZoteroItemUpdate(val key: String, val version: Int, val fields: Map<String, String>)
+data class ZoteroItemUpdate(
+    val key: String,
+    val version: Int,
+    val fields: Map<String, String>,
+    val structuredFields: Map<String, JsonElement> = emptyMap(),
+)
+
+internal fun ZoteroItemUpdate.toPayload(): JsonObject {
+    require((fields.keys + structuredFields.keys).none { it == "key" || it == "version" }) {
+        "Zotero updates cannot replace their item key or version."
+    }
+    require(fields.keys.intersect(structuredFields.keys).isEmpty()) { "A Zotero field cannot be updated twice." }
+    return buildJsonObject {
+        put("key", key)
+        put("version", version)
+        fields.forEach { (field, value) -> put(field, value) }
+        structuredFields.forEach { (field, value) -> put(field, value) }
+    }
+}
 
 data class ZoteroBatchWriteResult(
     val updated: Set<String> = emptySet(),

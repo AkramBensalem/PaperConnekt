@@ -17,6 +17,7 @@ import com.paperconnekt.domain.model.GraphConnection
 import com.paperconnekt.domain.model.GraphNodePosition
 import com.paperconnekt.domain.model.Paper
 import com.paperconnekt.domain.model.ResearchGraph
+import com.paperconnekt.domain.model.GraphReviewVerdict
 import com.paperconnekt.plugins.common.PluginWorkspaceSnapshot
 import com.paperconnekt.storage.GraphExpansionDirection
 import com.paperconnekt.storage.OpenAlexGraphProvider
@@ -55,6 +56,9 @@ internal fun NativeGraphWorkspace(
     var renaming by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var connecting by remember { mutableStateOf(false) }
+    var reviewOpen by remember { mutableStateOf(false) }
+    var reviewSourceId by remember { mutableStateOf<String?>(null) }
+    var insightsOpen by remember { mutableStateOf(false) }
     val selected = snapshot.graphs.firstOrNull { it.id == selectedGraphId } ?: snapshot.graphs.firstOrNull()
     fun act(label: String, action: suspend () -> Unit) {
         scope.launch {
@@ -81,6 +85,11 @@ internal fun NativeGraphWorkspace(
                     NativeMenuAction("Rename graph", NativeIcon.Edit, enabled = !busy) { renaming = true },
                     NativeMenuAction("Add a paper", NativeIcon.Add, enabled = !busy) { picking = "Add" },
                     NativeMenuAction("Connect papers", NativeIcon.Graph, enabled = !busy && graph.paperIds.size > 1) { connecting = true },
+                    NativeMenuAction("Graph assistant / AI filtering", NativeIcon.Assistant, enabled = !busy) {
+                        reviewSourceId = null
+                        reviewOpen = true
+                    },
+                    NativeMenuAction("Graph insights", NativeIcon.Chart, enabled = !busy) { insightsOpen = true },
                     NativeMenuAction("Delete graph", NativeIcon.Trash, enabled = !busy) {
                         if (confirmNative("Delete \"${graph.name}\"? The Library papers will be kept.")) {
                             act("Could not delete graph") { store.removeGraph(graph.id) }
@@ -109,18 +118,27 @@ internal fun NativeGraphWorkspace(
                 val papers = (snapshot.papers + selected.discoveredPapers).distinctBy(Paper::id)
                 val graph = remember(selected.paperIds, selected.connections, papers) { selected.toLegacyGraph(papers) }
                 var nodeId by remember { mutableStateOf<String?>(null) }
-                var cited by remember { mutableStateOf(true) }
-                var citing by remember { mutableStateOf(true) }
-                var interconnections by remember { mutableStateOf(true) }
-                var minimumCitations by remember { mutableIntStateOf(0) }
+                val cited = selected.filterCited
+                val citing = selected.filterCiting
+                val interconnections = selected.showInterconnections
+                val minimumCitations = selected.minimumCitations
                 var sort by remember { mutableStateOf(GraphNodeSortOrder.DEFAULT) }
-                var hidden by remember { mutableStateOf(emptySet<String>()) }
+                val hidden = selected.disqualifiedPaperIds
                 var positions by remember { mutableStateOf(selected.nodePositions) }
                 val initialPositions = remember { selected.nodePositions.mapValues { SavedGraphNodePosition(it.value.x, it.value.y) } }
                 val node = graph.nodes.firstOrNull { it.paper.id == nodeId }
-                val visible = remember(graph, cited, citing, interconnections, minimumCitations, sort, hidden) {
-                    filterGraph(graph, citing, cited, minimumCitations, Int.MAX_VALUE, 0,
-                        interconnections, false, hidden, sort)
+                val visible = remember(graph, selected, sort, nodeId) {
+                    val filtered = filterGraph(graph, citing, cited, minimumCitations, selected.maximumCitations, selected.minimumSimilarityPercent,
+                        interconnections, selected.showDisqualified, hidden, sort)
+                    val seeds = selected.seedPaperIds.ifEmpty { selected.paperIds.take(1) }.toSet()
+                    val hiddenBranches = buildSet {
+                        selected.connections.filter { it.fromPaperId in selected.hiddenReferencePaperIds }.forEach { add(it.toPaperId) }
+                        selected.connections.filter { it.toPaperId in selected.hiddenCitationPaperIds }.forEach { add(it.fromPaperId) }
+                        removeAll(seeds)
+                        nodeId?.let(::remove)
+                    }
+                    filtered.copy(nodes = filtered.nodes.filterNot { it.paper.id in hiddenBranches },
+                        edges = filtered.edges.filterNot { it.fromId in hiddenBranches || it.toId in hiddenBranches })
                 }
                 val persist by rememberUpdatedState(onPersistPositions)
                 LaunchedEffect(selected.id) {
@@ -132,17 +150,42 @@ internal fun NativeGraphWorkspace(
                     onDispose { if (positions != selected.nodePositions) persist(selected.id, positions) }
                 }
                 NativeActions {
-                    NativeToolButton("References", NativeIcon.ArrowRight, selected = cited, showLabel = true) { cited = !cited }
-                    NativeToolButton("Citations", NativeIcon.ArrowLeft, selected = citing, showLabel = true) { citing = !citing }
-                    NativeToolButton("Interconnections", NativeIcon.Graph, selected = interconnections) { interconnections = !interconnections }
+                    NativeToolButton("References", NativeIcon.ArrowRight, selected = cited, enabled = !busy, showLabel = true) {
+                        act("Could not save graph filters") { store.editGraph(selected.id) { it.copy(filterCited = !it.filterCited) } }
+                    }
+                    NativeToolButton("Citations", NativeIcon.ArrowLeft, selected = citing, enabled = !busy, showLabel = true) {
+                        act("Could not save graph filters") { store.editGraph(selected.id) { it.copy(filterCiting = !it.filterCiting) } }
+                    }
+                    NativeToolButton("Interconnections", NativeIcon.Graph, selected = interconnections, enabled = !busy) {
+                        act("Could not save graph filters") { store.editGraph(selected.id) { it.copy(showInterconnections = !it.showInterconnections) } }
+                    }
                     NativeMenu("Minimum citations: $minimumCitations", listOf(0, 10, 50, 100, 500).map { count ->
-                        NativeMenuAction(count.toString(), NativeIcon.Filter, selected = minimumCitations == count) { minimumCitations = count }
+                        NativeMenuAction(count.toString(), NativeIcon.Filter, enabled = !busy, selected = minimumCitations == count) {
+                            act("Could not save graph filters") { store.editGraph(selected.id) {
+                                it.copy(minimumCitations = count, maximumCitations = maxOf(count, it.maximumCitations))
+                            } }
+                        }
+                    }, icon = NativeIcon.Filter)
+                    NativeMenu("Maximum citations: ${if (selected.maximumCitations == Int.MAX_VALUE) "All" else selected.maximumCitations}",
+                        listOf(100, 500, 1000, 10000, Int.MAX_VALUE).map { count ->
+                            NativeMenuAction(if (count == Int.MAX_VALUE) "All" else count.toString(), NativeIcon.Filter, enabled = !busy) {
+                                act("Could not save graph filters") { store.editGraph(selected.id) {
+                                    it.copy(maximumCitations = count, minimumCitations = minOf(count, it.minimumCitations))
+                                } }
+                            }
+                        }, icon = NativeIcon.Filter)
+                    NativeMenu("Similarity: ${selected.minimumSimilarityPercent}%", listOf(0, 10, 25, 50, 75).map { percent ->
+                        NativeMenuAction("$percent%", NativeIcon.Filter, enabled = !busy) {
+                            act("Could not save graph filters") { store.editGraph(selected.id) { it.copy(minimumSimilarityPercent = percent) } }
+                        }
                     }, icon = NativeIcon.Filter)
                     NativeMenu("Sort papers", GraphNodeSortOrder.entries.map { order ->
                         NativeMenuAction(order.name.lowercase().replaceFirstChar(Char::uppercase), NativeIcon.Filter,
                             selected = sort == order) { sort = order }
                     }, icon = NativeIcon.Filter)
-                    if (hidden.isNotEmpty()) NativeToolButton("Show hidden papers", NativeIcon.Refresh, showLabel = true) { hidden = emptySet() }
+                    if (hidden.isNotEmpty()) NativeToolButton("Show disqualified", NativeIcon.Refresh, selected = selected.showDisqualified, enabled = !busy, showLabel = true) {
+                        act("Could not save graph filters") { store.editGraph(selected.id) { it.copy(showDisqualified = !it.showDisqualified) } }
+                    }
                     NativeMeta("${visible.nodes.size} papers · ${visible.edges.size} connections")
                 }
                 GraphCanvas(
@@ -161,11 +204,15 @@ internal fun NativeGraphWorkspace(
                         NativeCardTitle(picked.paper.title)
                         NativeMeta(picked.paper.authors.joinToString(", "))
                         NativeActions {
-                            NativeToolButton("Read PDF", NativeIcon.Book, enabled = picked.paper.pdfPath != null, showLabel = true) {
+                            NativeToolButton("Open paper", NativeIcon.Book, enabled = !busy, showLabel = true) {
                                 onOpenPaper(picked.paper)
                             }
                             NativeToolButton("Save to Library", NativeIcon.Library, enabled = !busy, showLabel = true) {
-                                act("Could not save paper") { store.savePaper(picked.paper) }
+                                act("Could not save paper") { store.addLibraryPaper(picked.paper) }
+                            }
+                            NativeToolButton("Guided review", NativeIcon.Assistant, enabled = !busy, showLabel = true) {
+                                reviewSourceId = picked.paper.id
+                                reviewOpen = true
                             }
                             NativeToolButton("Paper website", NativeIcon.External, enabled = picked.paper.sourceUrl != null) {
                                 picked.paper.sourceUrl?.let(BrowserUtil::browse)
@@ -187,9 +234,38 @@ internal fun NativeGraphWorkspace(
                                 }
                             }
                             NativeMenu("Paper actions", listOf(
-                                NativeMenuAction("Hide paper", NativeIcon.Close, enabled = picked.connectionType != com.paperconnekt.app.legacygraph.ConnectionType.CENTRAL) {
-                                    hidden = hidden + picked.paper.id
-                                    nodeId = null
+                                NativeMenuAction("Use as seed", NativeIcon.Pin, enabled = !busy) {
+                                    act("Could not update seeds") { store.editGraph(selected.id) {
+                                        it.copy(seedPaperIds = (it.seedPaperIds.ifEmpty { it.paperIds.take(1) } + picked.paper.id).distinct(),
+                                            disqualifiedPaperIds = it.disqualifiedPaperIds - picked.paper.id)
+                                    } }
+                                },
+                                NativeMenuAction("Keep paper", NativeIcon.Check, enabled = !busy) {
+                                    act("Could not save review decision") { store.editGraph(selected.id) {
+                                        it.withReviewDecisions(mapOf(picked.paper.id to GraphReviewVerdict.KEEP))
+                                    } }
+                                },
+                                NativeMenuAction("Disqualify paper", NativeIcon.Close, enabled = !busy && picked.connectionType != com.paperconnekt.app.legacygraph.ConnectionType.CENTRAL) {
+                                    act("Could not save review decision") { store.editGraph(selected.id) {
+                                        it.withReviewDecisions(mapOf(picked.paper.id to GraphReviewVerdict.DISQUALIFY))
+                                    } }
+                                },
+                                NativeMenuAction("Undo review decision", NativeIcon.Refresh, enabled = !busy) {
+                                    act("Could not undo review decision") { store.editGraph(selected.id) {
+                                        it.withReviewDecisions(mapOf(picked.paper.id to null))
+                                    } }
+                                },
+                                NativeMenuAction("Toggle references of this paper", NativeIcon.ArrowRight, enabled = !busy) {
+                                    act("Could not save branch visibility") { store.editGraph(selected.id) {
+                                        it.copy(hiddenReferencePaperIds = if (picked.paper.id in it.hiddenReferencePaperIds)
+                                            it.hiddenReferencePaperIds - picked.paper.id else it.hiddenReferencePaperIds + picked.paper.id)
+                                    } }
+                                },
+                                NativeMenuAction("Toggle citations of this paper", NativeIcon.ArrowLeft, enabled = !busy) {
+                                    act("Could not save branch visibility") { store.editGraph(selected.id) {
+                                        it.copy(hiddenCitationPaperIds = if (picked.paper.id in it.hiddenCitationPaperIds)
+                                            it.hiddenCitationPaperIds - picked.paper.id else it.hiddenCitationPaperIds + picked.paper.id)
+                                    } }
                                 },
                                 NativeMenuAction("Remove from graph", NativeIcon.Trash, enabled = !busy) {
                                     act("Could not remove paper") {
@@ -200,6 +276,14 @@ internal fun NativeGraphWorkspace(
                                                 connections = current.connections.filterNot { it.fromPaperId == picked.paper.id || it.toPaperId == picked.paper.id },
                                                 discoveredPapers = current.discoveredPapers.filterNot { it.id == picked.paper.id },
                                                 nodePositions = current.nodePositions - picked.paper.id,
+                                                disqualifiedPaperIds = current.disqualifiedPaperIds - picked.paper.id,
+                                                guidedKeptPaperIds = current.guidedKeptPaperIds - picked.paper.id,
+                                                hiddenReferencePaperIds = current.hiddenReferencePaperIds - picked.paper.id,
+                                                hiddenCitationPaperIds = current.hiddenCitationPaperIds - picked.paper.id,
+                                                aiReviews = current.aiReviews.filterKeys { it != picked.paper.id }.mapValues { (_, review) ->
+                                                    review.copy(decisions = review.decisions.filterNot { it.paperId == picked.paper.id },
+                                                        userDecisions = review.userDecisions - picked.paper.id)
+                                                },
                                             )
                                         }
                                     }
@@ -213,6 +297,13 @@ internal fun NativeGraphWorkspace(
                 }
             }
         }
+    }
+
+    if (reviewOpen && selected != null) {
+        NativeGraphReview(selected, snapshot.papers, reviewSourceId, store, secrets) { reviewOpen = false }
+    }
+    if (insightsOpen && selected != null) {
+        NativeGraphInsights(selected, snapshot.papers, store, onOpenPaper) { insightsOpen = false }
     }
 
     picking?.let { mode ->

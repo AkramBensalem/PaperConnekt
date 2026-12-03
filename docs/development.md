@@ -60,6 +60,32 @@ under `plugin\idea\build\distributions` with
 The web Docker image combines the Wasm distribution, PDFium runtime assets,
 and Ktor host. See [Installation](installation.md) for the user-facing setup.
 
+## IntelliJ native workspace
+
+The native feature surfaces and remaining platform differences are documented
+in [Native plugin modules](../plugin/native-plugins/README.md).
+The IDEA plugin compiles selected common sources against the IDE's Compose ABI;
+do not replace this with a dependency on the precompiled application UI.
+
+When manually checking desktop/plugin interoperability, use a separate workspace
+and run only one writer at a time:
+
+1. Add a manual paper with a PDF, acquire an OpenAlex result, edit metadata,
+   move papers into nested collections, and restart the IDE.
+2. Switch between local and Zotero browsing, change group/collection/search,
+   reopen Library, and check that local papers remain unchanged.
+3. Open an available Zotero PDF, save an annotation, close/reopen it, and check
+   the saved page and zoom. Repeat offline after the PDF has been cached.
+4. Open the same workspace in desktop after closing the IDE. Check the saved
+   local attachments, collections, browsing preferences, graph filters, and
+   review decisions.
+5. Check native dashboard charts against existing research-history data, and
+   exercise global assistant history and graph review with optional provider
+   keys. Provider failures must remain visible and must not apply partial reviews.
+
+These are manual checks, not a claim that the current change has been built or
+exercised. Run Gradle validation only when explicitly requested or authorized.
+
 ## Remote builds
 
 GitHub Actions builds the project remotely for pull requests and pushes. Read
@@ -81,6 +107,15 @@ artifacts, and the planned release/deployment phases.
   changes.
 - Do not commit generated build output, local workspace data, credentials, or
   machine-specific configuration.
+
+## Shared illustrations
+
+Onboarding illustrations use vector XML in
+`app/composeApp/src/commonMain/composeResources/drawable`, with the original
+SVG artwork retained in `branding/illustrations`. Keep the resource names
+unchanged when updating the exports. Do not load SVGs with `painterResource`
+in shared UI: the Android Compose resource loader does not support SVG and
+throws during composition. Use vector XML or supported raster images instead.
 
 ## Documentation workflow
 

@@ -438,13 +438,7 @@ class KtorZoteroClient() : ZoteroClient {
         val failed = mutableMapOf<String, String>()
         defaultHttpClient(config).use { http ->
             updates.chunked(50).forEach { batch ->
-                val body = JsonArray(batch.map { update ->
-                    buildJsonObject {
-                        put("key", update.key)
-                        put("version", update.version)
-                        update.fields.forEach { (field, value) -> put(field, value) }
-                    }
-                })
+                val body = JsonArray(batch.map { it.toPayload() })
                 val response = http.post("${config.base}/items") {
                     contentType(ContentType.Application.Json)
                     setBody(body)

@@ -44,6 +44,18 @@ internal object GraphCanvasTheme {
 }
 
 @Composable
+internal fun graphLegendLabels() = GraphLegendLabels(
+    seedPaper = "Seed Paper",
+    priorReferences = "Prior References",
+    citingPapers = "Citing Papers",
+    disqualified = "Disqualified",
+    references = "References",
+    citations = "Citations",
+    both = "Both",
+    otherPapers = "Other Papers",
+)
+
+@Composable
 internal fun GraphCanvasSurface(
     modifier: Modifier = Modifier,
     shape: Shape,

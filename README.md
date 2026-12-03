@@ -22,6 +22,16 @@ The project is being prepared for the
 | **Discovery** | Search OpenAlex when you choose; local papers remain available offline. |
 | **Editor integrations** | Open the same local workspace from IntelliJ IDEA and VS Code. |
 
+In a research graph, **Graph AI** can answer questions using the graph's
+available paper metadata and propose keep/disqualify decisions for all non-seed
+papers. Review and adjust the proposals before applying them. Disqualified
+papers and branches disconnected from every seed are hidden, and can be
+restored using graph filters; a separate
+confirmation removes them from the graph without deleting saved library papers
+or PDFs. The guided review form can also propose research criteria from a
+description before you replace the form fields. These optional features send
+the relevant text and paper metadata to the AI provider configured in Settings.
+
 ## Project status
 
 PaperConnekt is an active contest project. The table below describes the

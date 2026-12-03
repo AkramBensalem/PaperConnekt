@@ -39,9 +39,14 @@ kotlin {
         kotlin.srcDir(nativePlatformSources)
         kotlin.include(
             "com/paperconnekt/idea/**",
+            "com/paperconnekt/app/GlobalResearchAgentViewModel.kt",
             "com/paperconnekt/app/legacygraph/GraphModels.kt",
             "com/paperconnekt/app/legacygraph/GraphFiltering.kt",
             "com/paperconnekt/app/legacygraph/GraphSidebarSupport.kt",
+            "com/paperconnekt/app/legacygraph/GuidedReview.kt",
+            "com/paperconnekt/app/legacygraph/GuidedInsights.kt",
+            "com/paperconnekt/app/legacygraph/GraphAiReview.kt",
+            "com/paperconnekt/app/legacygraph/GraphAssistant.kt",
             "com/akram/bensalem/bistosh/core/designsystem/component/InteractivePointer.kt",
             "com/akram/bensalem/bistosh/core/designsystem/component/InteractiveShape.kt",
             "com/paperconnekt/app/legacygraph/LegacyGraphAdapter.kt",

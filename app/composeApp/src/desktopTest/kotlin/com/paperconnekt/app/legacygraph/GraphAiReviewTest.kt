@@ -137,6 +137,38 @@ class GraphAiReviewTest {
         assertEquals("", restored.guidedReviewContext)
     }
 
+    @Test
+    fun focusProposalRequiresAllFieldsAndNonemptyCriteria() {
+        val response = """{"context":"Research question","language":"","applicationDomain":"Health","keywords":"AI","details":"Exclude editorials"}"""
+        val focus = parseFocusProposal(response)
+        assertEquals("Research question", focus.context)
+        assertEquals("Health", focus.applicationDomain)
+        assertEquals("Exclude editorials", focus.details)
+        assertFailsWith<IllegalArgumentException> { parseFocusProposal("""{"context":"Only one field"}""") }
+        assertFailsWith<IllegalArgumentException> {
+            parseFocusProposal("""{"context":"","language":"","applicationDomain":"","keywords":"","details":""}""")
+        }
+    }
+
+    @Test
+    fun removingDisqualifiedPapersPreservesSeedsAndCleansGraphReferences() {
+        val reviewed = graph.withReviewDecisions(review.pendingDecisions()).copy(
+            disqualifiedPaperIds = setOf("seed", "discard"),
+            hiddenReferencePaperIds = setOf("discard"),
+            hiddenCitationPaperIds = setOf("discard"),
+        )
+        val result = reviewed.withoutDisqualifiedPapers()
+        assertEquals(listOf("seed", "keep"), result.paperIds)
+        assertEquals(listOf("seed", "keep"), result.discoveredPapers.map { it.id })
+        assertEquals(listOf(GraphConnection("seed", "keep", ConnectionType.CITATION)), result.connections)
+        assertTrue("discard" !in result.disqualifiedPaperIds)
+        assertTrue(result.hiddenReferencePaperIds.isEmpty())
+        assertTrue(result.hiddenCitationPaperIds.isEmpty())
+        assertEquals(listOf("keep"), result.aiReviews.getValue("seed").decisions.map { it.paperId })
+        assertEquals(setOf("keep"), result.aiReviews.getValue("seed").userDecisions.keys)
+        assertEquals(listOf("seed", "keep", "discard"), graph.paperIds)
+    }
+
     private fun visibleIds(current: ResearchGraph): Set<String> = filterGraph(
         graph = current.toLegacyGraph(current.discoveredPapers),
         includeCiting = current.filterCiting,

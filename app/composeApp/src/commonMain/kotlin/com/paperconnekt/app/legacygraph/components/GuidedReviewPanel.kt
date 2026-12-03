@@ -19,6 +19,13 @@ import com.paperconnekt.app.resources.*
 import com.paperconnekt.domain.model.GraphAiDecision
 import com.paperconnekt.domain.model.GraphAiReview
 import com.paperconnekt.domain.model.GraphReviewVerdict
+import com.akram.bensalem.paper.connekt.core.aiassistant.AgentRequest
+import com.akram.bensalem.paper.connekt.core.aiassistant.ResearchAgent
+import com.akram.bensalem.paper.connekt.feature.assistant.providerFailureMessage
+import com.paperconnekt.app.legacygraph.FOCUS_ASSISTANT_PROMPT
+import com.paperconnekt.app.legacygraph.parseFocusProposal
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
@@ -41,6 +48,7 @@ fun GuidedReviewPanel(
     onShowDetails: () -> Unit,
     onShowInsights: () -> Unit,
     reviewFocus: GuidedReviewFocus,
+    agent: ResearchAgent,
     onReviewFocusChanged: (GuidedReviewFocus) -> Unit,
     onRunAiReview: () -> Unit,
     onApplyAll: () -> Unit,
@@ -118,6 +126,8 @@ fun GuidedReviewPanel(
                 item(key = "form") {
                     GuidedFocusForm(
                         focus = reviewFocus,
+                        paper = node.paper,
+                        agent = agent,
                         onFocusChanged = onReviewFocusChanged,
                         onRun = onRunAiReview,
                         isBusy = isEvaluating,
@@ -259,20 +269,90 @@ fun GuidedReviewPanel(
 @Composable
 private fun GuidedFocusForm(
     focus: GuidedReviewFocus,
+    paper: com.paperconnekt.domain.model.Paper,
+    agent: ResearchAgent,
     onFocusChanged: (GuidedReviewFocus) -> Unit,
     onRun: () -> Unit,
     isBusy: Boolean,
     canRun: Boolean,
 ) {
+    val scope = rememberCoroutineScope()
+    var instruction by remember(paper.id) { mutableStateOf("") }
+    var proposal by remember(paper.id) { mutableStateOf<GuidedReviewFocus?>(null) }
+    var proposalBase by remember(paper.id) { mutableStateOf<GuidedReviewFocus?>(null) }
+    var proposalInstruction by remember(paper.id) { mutableStateOf("") }
+    var proposing by remember(paper.id) { mutableStateOf(false) }
+    var proposalError by remember(paper.id) { mutableStateOf<String?>(null) }
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(stringResource(Res.string.guided_review_focus), style = MaterialTheme.typography.titleMedium)
         Text(stringResource(Res.string.guided_review_ai_description), style = MaterialTheme.typography.bodySmall)
         Text(stringResource(Res.string.guided_ai_focus_reused), style = MaterialTheme.typography.labelSmall)
         OutlinedTextField(
+            value = instruction,
+            onValueChange = { instruction = it },
+            label = { Text(stringResource(Res.string.focus_assistant_instruction)) },
+            enabled = !isBusy && !proposing,
+            minLines = 2,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedButton(
+            enabled = instruction.isNotBlank() && !isBusy && !proposing,
+            onClick = {
+                val base = focus
+                val request = instruction.trim()
+                proposing = true
+                proposal = null
+                proposalError = null
+                scope.launch {
+                    try {
+                        val response = agent.respond(
+                            AgentRequest(
+                                systemPrompt = FOCUS_ASSISTANT_PROMPT,
+                                history = emptyList(),
+                                message = "Existing focus:\n${base.toPrompt()}\n\nSelected paper:\n" +
+                                    "Title: ${paper.title}\nAbstract: ${paper.abstractText.orEmpty().take(2_000)}\n\n" +
+                                    "Researcher's request:\n$request",
+                                tools = emptyList(),
+                            )
+                        )
+                        proposal = parseFocusProposal(response)
+                        proposalBase = base
+                        proposalInstruction = request
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (exception: Exception) {
+                        proposalError = providerFailureMessage(exception, "AI provider")
+                            ?: exception.message ?: "The focus proposal failed."
+                    } finally {
+                        proposing = false
+                    }
+                }
+            },
+        ) { Text(stringResource(if (proposing) Res.string.focus_assistant_working else Res.string.focus_assistant_propose)) }
+        proposalError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        proposal?.let { suggested ->
+            OutlinedCard(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(stringResource(Res.string.focus_assistant_preview), style = MaterialTheme.typography.titleSmall)
+                    Text(suggested.toPrompt(), style = MaterialTheme.typography.bodySmall)
+                    if (focus != proposalBase || instruction.trim() != proposalInstruction) {
+                        Text(stringResource(Res.string.focus_assistant_stale), color = MaterialTheme.colorScheme.error)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            enabled = !isBusy && !proposing && focus == proposalBase && instruction.trim() == proposalInstruction,
+                            onClick = { onFocusChanged(suggested); proposal = null },
+                        ) { Text(stringResource(Res.string.focus_assistant_apply)) }
+                        TextButton(onClick = { proposal = null }) { Text(stringResource(Res.string.cancel)) }
+                    }
+                }
+            }
+        }
+        OutlinedTextField(
             value = focus.context,
             onValueChange = { onFocusChanged(focus.copy(context = it)) },
             label = { Text(stringResource(Res.string.guided_review_context)) },
-            enabled = !isBusy,
+            enabled = !isBusy && !proposing,
             modifier = Modifier.fillMaxWidth(),
             minLines = 2,
         )
@@ -280,7 +360,7 @@ private fun GuidedFocusForm(
             value = focus.language,
             onValueChange = { onFocusChanged(focus.copy(language = it)) },
             label = { Text(stringResource(Res.string.guided_review_language)) },
-            enabled = !isBusy,
+            enabled = !isBusy && !proposing,
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
@@ -288,7 +368,7 @@ private fun GuidedFocusForm(
             value = focus.applicationDomain,
             onValueChange = { onFocusChanged(focus.copy(applicationDomain = it)) },
             label = { Text(stringResource(Res.string.guided_review_application_domain)) },
-            enabled = !isBusy,
+            enabled = !isBusy && !proposing,
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
@@ -296,7 +376,7 @@ private fun GuidedFocusForm(
             value = focus.keywords,
             onValueChange = { onFocusChanged(focus.copy(keywords = it)) },
             label = { Text(stringResource(Res.string.guided_review_keywords)) },
-            enabled = !isBusy,
+            enabled = !isBusy && !proposing,
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
@@ -304,12 +384,12 @@ private fun GuidedFocusForm(
             value = focus.details,
             onValueChange = { onFocusChanged(focus.copy(details = it)) },
             label = { Text(stringResource(Res.string.guided_review_details)) },
-            enabled = !isBusy,
+            enabled = !isBusy && !proposing,
             minLines = 3,
             maxLines = 6,
             modifier = Modifier.fillMaxWidth(),
         )
-        Button(onClick = onRun, enabled = canRun && !isBusy && !focus.isEmpty, modifier = Modifier.fillMaxWidth()) {
+        Button(onClick = onRun, enabled = canRun && !isBusy && !proposing && !focus.isEmpty, modifier = Modifier.fillMaxWidth()) {
             Icon(painterResource(Res.drawable.filled_auto_awesome), null, Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
             Text(stringResource(if (isBusy) Res.string.guided_review_ai_filtering else Res.string.guided_review_ai_filter))

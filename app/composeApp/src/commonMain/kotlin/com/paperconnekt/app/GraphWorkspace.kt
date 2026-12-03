@@ -90,6 +90,7 @@ import com.paperconnekt.app.legacygraph.guidedReviewPrompt
 import com.paperconnekt.app.legacygraph.parseGuidedReviewDecisions
 import com.paperconnekt.app.legacygraph.pendingDecisions
 import com.paperconnekt.app.legacygraph.withReviewDecisions
+import com.paperconnekt.app.legacygraph.withoutDisqualifiedPapers
 import com.paperconnekt.domain.model.GraphAiDecision
 import com.paperconnekt.domain.model.GraphAiReview
 import com.paperconnekt.domain.model.GraphReviewVerdict
@@ -98,6 +99,7 @@ import com.paperconnekt.app.legacygraph.components.PaperSidebar
 import com.paperconnekt.app.legacygraph.components.GraphControls
 import com.paperconnekt.app.legacygraph.components.GraphFilterMenu
 import com.paperconnekt.app.legacygraph.components.GuidedReviewPanel
+import com.paperconnekt.app.legacygraph.components.GraphAssistantDialog
 import com.paperconnekt.app.legacygraph.components.GuidedInsightsDialog
 import com.paperconnekt.app.legacygraph.toLegacyGraph
 import com.paperconnekt.storage.GraphExpansionDirection
@@ -105,7 +107,9 @@ import com.paperconnekt.storage.OpenAlexGraphProvider
 import com.paperconnekt.storage.OpenAlexPaperSearchProvider
 import com.akram.bensalem.paper.connekt.feature.assistant.providerFailureMessage
 import com.akram.bensalem.paper.connekt.core.aiassistant.AgentRequest
-import com.akram.bensalem.paper.connekt.core.aiassistant.createResearchAgent
+import com.akram.bensalem.paper.connekt.core.aiassistant.AgentCredentials
+import com.akram.bensalem.paper.connekt.core.aiassistant.KoogResearchAgent
+import com.akram.bensalem.paper.connekt.core.settings.createApiKeysStore
 import com.paperconnekt.app.resources.Res
 import com.paperconnekt.app.resources.filled_close
 import com.paperconnekt.app.resources.filled_stars
@@ -114,6 +118,8 @@ import com.paperconnekt.app.resources.research_graph_empty
 import io.ktor.client.HttpClient
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.first
+import com.paperconnekt.secrets.SecretKey
 import com.paperconnekt.secrets.SecretStore
 import com.paperconnekt.app.resources.add_saved_paper
 import com.paperconnekt.app.resources.add_saved_papers
@@ -200,6 +206,7 @@ import com.paperconnekt.app.resources.selected
 import com.paperconnekt.app.resources.shared_reference
 import com.paperconnekt.app.resources.visual_map_empty
 import com.paperconnekt.app.resources.guided_ai_failed_unchanged
+import com.paperconnekt.app.resources.graph_assistant_title
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -278,6 +285,7 @@ fun GraphWorkspace(
     var aiReviewSourceId by remember(graph.id) { mutableStateOf<String?>(null) }
     var aiReviewTotalCount by remember(graph.id) { mutableStateOf(0) }
     var showReviewDialog by remember(graph.id) { mutableStateOf(false) }
+    var showGraphAssistant by remember(graph.id) { mutableStateOf(false) }
     var showInsightsDialog by remember(graph.id) { mutableStateOf(false) }
     var persistedNodePositions by remember(graph.id) { mutableStateOf(graph.nodePositions) }
     var latestRequestedGraph by remember(graph.id) { mutableStateOf(graph) }
@@ -308,7 +316,16 @@ fun GraphWorkspace(
     val scope = rememberCoroutineScope()
     val graphProvider = remember(openAlexKey) { OpenAlexGraphProvider(HttpClient(), openAlexKey) }
     val paperSearchProvider = remember(openAlexKey) { OpenAlexPaperSearchProvider(HttpClient(), openAlexKey) }
-    val reviewAgent = remember(secretStore) { createResearchAgent(secretStore) }
+    val reviewAgent = remember(secretStore) {
+        val settings = createApiKeysStore()
+        KoogResearchAgent({
+            AgentCredentials(
+                openAiKey = secretStore?.read(SecretKey.OPENAI).orEmpty(),
+                mistralKey = secretStore?.read(SecretKey.MISTRAL).orEmpty(),
+                selectedModel = settings.apiKeys.first().researchModel,
+            )
+        })
+    }
 
     val selectedPaper = graphPapers.firstOrNull { it.id == selectedPaperId }
     val selectedNode = selectedPaper?.let { paper ->
@@ -768,6 +785,7 @@ fun GraphWorkspace(
                 ) {
                     TextButton(onClick = { showSeedPicker = true }) { Text(stringResource(Res.string.add_seed)) }
                     TextButton(onClick = { showInsightsDialog = true }) { Text(stringResource(Res.string.insights)) }
+                    TextButton(onClick = { showGraphAssistant = true }) { Text(stringResource(Res.string.graph_assistant_title)) }
                     GraphFilterMenu(
                         expanded = showFilters,
                         onOpen = { showFilters = true },
@@ -848,6 +866,7 @@ fun GraphWorkspace(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = { showSeedPicker = true }) { Text(stringResource(Res.string.add_seed)) }
                 TextButton(onClick = { showInsightsDialog = true }) { Text(stringResource(Res.string.insights)) }
+                TextButton(onClick = { showGraphAssistant = true }) { Text(stringResource(Res.string.graph_assistant_title)) }
                 GraphFilterMenu(
                     expanded = showFilters,
                     onOpen = { showFilters = true },
@@ -988,7 +1007,7 @@ fun GraphWorkspace(
         }
     }
 
-    if (compact && selectedNode != null && !showReviewDialog && !showInsightsDialog) {
+    if (compact && selectedNode != null && !showReviewDialog && !showInsightsDialog && !showGraphAssistant) {
         ModalBottomSheet(
             onDismissRequest = { selectedPaperId = null },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -1051,6 +1070,7 @@ fun GraphWorkspace(
                 onShowDetails = { showReviewDialog = false },
                 onShowInsights = { showReviewDialog = false; showInsightsDialog = true },
                 reviewFocus = reviewFocus,
+                agent = reviewAgent,
                 onReviewFocusChanged = {
                     reviewFocus = it
                     saveUpdated(graph)
@@ -1064,6 +1084,40 @@ fun GraphWorkspace(
                 onRetrySave = { saveUpdated(graph) },
             )
         }
+    }
+
+    if (showGraphAssistant) {
+        GraphAssistantDialog(
+            graph = graph,
+            papers = graphPapers,
+            agent = reviewAgent,
+            isSaving = isSaving || isAiFiltering || isExpanding || isDiscoveringConnections,
+            saveError = errorMessage,
+            onDismiss = { showGraphAssistant = false },
+            onRetrySave = { saveUpdated(graph) },
+            onApply = { decisions ->
+                showDisqualified = false
+                applyReviewDecisions(decisions)
+            },
+            onRemoveDisqualified = {
+                val updated = latestRequestedGraph.copy(
+                    disqualifiedPaperIds = disqualifiedPaperIds,
+                    guidedKeptPaperIds = guidedKeptIds,
+                    aiReviews = aiReviews,
+                    hiddenReferencePaperIds = hiddenReferencePaperIds,
+                    hiddenCitationPaperIds = hiddenCitationPaperIds,
+                    nodePositions = latestRequestedGraph.nodePositions + persistedNodePositions,
+                ).withoutDisqualifiedPapers()
+                persistedNodePositions = updated.nodePositions
+                disqualifiedPaperIds = updated.disqualifiedPaperIds
+                guidedKeptIds = updated.guidedKeptPaperIds
+                aiReviews = updated.aiReviews
+                hiddenReferencePaperIds = updated.hiddenReferencePaperIds
+                hiddenCitationPaperIds = updated.hiddenCitationPaperIds
+                if (selectedPaperId !in updated.paperIds) selectedPaperId = null
+                saveUpdated(updated)
+            },
+        )
     }
 
     if (showInsightsDialog) {

@@ -83,6 +83,7 @@ internal fun ResearchGraph.withReviewDecisions(decisions: Map<String, GraphRevie
     require(decisions.none { (id, verdict) -> id in seedIds && verdict == GraphReviewVerdict.DISQUALIFY }) {
         "Seed papers cannot be disqualified. Remove the seed first."
     }
+
     val kept = guidedKeptPaperIds.toMutableSet()
     val disqualified = disqualifiedPaperIds.toMutableSet()
     decisions.forEach { (id, verdict) ->
@@ -104,6 +105,27 @@ internal fun ResearchGraph.withReviewDecisions(decisions: Map<String, GraphRevie
                 if (verdict == null) resolutions.remove(id) else resolutions[id] = verdict
             }
             review.copy(userDecisions = resolutions)
+        },
+    )
+}
+
+internal fun ResearchGraph.withoutDisqualifiedPapers(): ResearchGraph {
+    val seeds = seedPaperIds.ifEmpty { paperIds.firstOrNull()?.let(::listOf).orEmpty() }.toSet()
+    val removed = (disqualifiedPaperIds intersect paperIds.toSet()) - seeds
+    return copy(
+        paperIds = paperIds.filterNot { it in removed },
+        connections = connections.filter { it.fromPaperId !in removed && it.toPaperId !in removed },
+        discoveredPapers = discoveredPapers.filterNot { it.id in removed },
+        nodePositions = nodePositions.filterKeys { it !in removed },
+        guidedKeptPaperIds = guidedKeptPaperIds - removed,
+        disqualifiedPaperIds = disqualifiedPaperIds - removed,
+        hiddenReferencePaperIds = hiddenReferencePaperIds - removed,
+        hiddenCitationPaperIds = hiddenCitationPaperIds - removed,
+        aiReviews = aiReviews.filterKeys { it !in removed }.mapValues { (_, review) ->
+            review.copy(
+                decisions = review.decisions.filterNot { it.paperId in removed },
+                userDecisions = review.userDecisions.filterKeys { it !in removed },
+            )
         },
     )
 }

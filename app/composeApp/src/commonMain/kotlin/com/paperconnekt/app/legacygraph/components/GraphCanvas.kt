@@ -43,16 +43,6 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.draw.clipToBounds
-import com.paperconnekt.app.resources.Res
-import com.paperconnekt.app.resources.seed_paper
-import com.paperconnekt.app.resources.prior_references
-import com.paperconnekt.app.resources.citing_papers
-import com.paperconnekt.app.resources.disqualified
-import com.paperconnekt.app.resources.references
-import com.paperconnekt.app.resources.citations
-import com.paperconnekt.app.resources.both
-import com.paperconnekt.app.resources.other_papers
-import org.jetbrains.compose.resources.stringResource
 import androidx.compose.ui.input.pointer.*
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalViewConfiguration
@@ -88,6 +78,17 @@ private const val ARROW_MIN_SCREEN_SIZE = 3.5f
 private const val DASH_MIN_SCALE = 0.3f
 private const val MIN_SCREEN_STROKE = 0.6f
 private const val CULL_MARGIN_PX = 24f
+
+internal data class GraphLegendLabels(
+    val seedPaper: String,
+    val priorReferences: String,
+    val citingPapers: String,
+    val disqualified: String,
+    val references: String,
+    val citations: String,
+    val both: String,
+    val otherPapers: String,
+)
 
 @Composable
 fun GraphCanvas(
@@ -928,12 +929,13 @@ private fun GeneralGraphLegend(
     twoRows: Boolean,
     modifier: Modifier = Modifier
 ) {
+    val labels = graphLegendLabels()
     GraphLegendSurface(
         items = listOf(
-            centralColor to stringResource(Res.string.seed_paper),
-            referencesColor to stringResource(Res.string.prior_references),
-            citationsColor to stringResource(Res.string.citing_papers),
-            disqualifiedColor to stringResource(Res.string.disqualified),
+            centralColor to labels.seedPaper,
+            referencesColor to labels.priorReferences,
+            citationsColor to labels.citingPapers,
+            disqualifiedColor to labels.disqualified,
         ),
         twoRows = twoRows,
         modifier = modifier,
@@ -949,12 +951,13 @@ private fun RelationshipLegend(
     twoRows: Boolean,
     modifier: Modifier = Modifier
 ) {
+    val labels = graphLegendLabels()
     GraphLegendSurface(
         items = listOf(
-            referencesColor to stringResource(Res.string.references),
-            citationsColor to stringResource(Res.string.citations),
-            bothColor to stringResource(Res.string.both),
-            unrelatedColor to stringResource(Res.string.other_papers),
+            referencesColor to labels.references,
+            citationsColor to labels.citations,
+            bothColor to labels.both,
+            unrelatedColor to labels.otherPapers,
         ),
         twoRows = twoRows,
         modifier = modifier,

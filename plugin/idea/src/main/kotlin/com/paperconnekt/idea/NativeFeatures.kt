@@ -3,12 +3,16 @@ package com.paperconnekt.idea
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelStore
 import com.akram.bensalem.paper.connekt.feature.assistant.*
 import com.akram.bensalem.paper.connekt.models.Paper as AssistantPaper
 import com.paperconnekt.domain.model.Paper
+import com.paperconnekt.domain.model.AppSettings
 import com.paperconnekt.domain.model.SavedPdfReadingPosition
+import com.akram.bensalem.paper.connekt.models.ZoteroConfig
+import com.paperconnekt.app.GlobalResearchAgentViewModel
 import com.paperconnekt.secrets.SecretKey
 import com.paperconnekt.storage.DesktopPdfAttachmentStorage
 import com.paperconnekt.storage.LocalResearchStore
@@ -20,6 +24,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.flow.first
 import java.io.File
 import java.util.UUID
 
@@ -36,7 +41,9 @@ internal class NativeFeatures(
         localAnnotationStore = StoredLocalPdfAnnotations(attachments),
         mistralApiKey = { secrets.read(SecretKey.MISTRAL).orEmpty() },
         usageRecorder = assistant::recordUsage,
+        pdfCache = attachments,
     ))
+    val globalAgent = own("global-agent", GlobalResearchAgentViewModel(store, secrets))
     var agent by mutableStateOf(createAgent())
         private set
     private fun createAgent() = own("agent", PaperAgentViewModel(
@@ -54,11 +61,20 @@ internal class NativeFeatures(
         private set
     var openingPdf by mutableStateOf(false)
         private set
+    var zoteroTarget by mutableStateOf<ZoteroPdfTarget?>(null)
+        private set
+    private var positionKey: String? = null
 
     suspend fun zoteroUserId(): String = store.settings.value.zoteroUserId
 
-    suspend fun saveZoteroUserId(userId: String) {
-        store.updateSettings { it.copy(zoteroUserId = userId) }
+    fun workspaceSettings(): AppSettings = store.settings.value
+
+    suspend fun saveWorkspaceSettings(name: String, userId: String, zoteroEnabled: Boolean, discoveryEnabled: Boolean, semanticSearch: Boolean) {
+        store.updateSettings {
+            it.copy(workspaceName = name, zoteroUserId = userId, zoteroEnabled = zoteroEnabled,
+                openAlexDiscoveryEnabled = discoveryEnabled, semanticSearchEnabled = semanticSearch)
+        }
+        agent.semanticSearchEnabled = semanticSearch
     }
 
     fun open(paper: Paper): Boolean {
@@ -68,6 +84,8 @@ internal class NativeFeatures(
         val version = ++documentVersion
         flushReadingPosition()
         opening?.cancel()
+        zoteroTarget = null
+        positionKey = "pdf/local/${paper.id}"
         this.paper = paper
         error = null
         agent.stop()
@@ -103,7 +121,9 @@ internal class NativeFeatures(
                     filePath = path, createdAt = 0L, updatedAt = 0L,
                     visitedAt = System.currentTimeMillis(),
                 ))
-                store.updatePaper(paper.id) { it.copy(lastOpenedAt = System.currentTimeMillis()) }
+                if (store.papers.value.any { it.id == paper.id }) {
+                    store.updatePaper(paper.id) { it.copy(lastOpenedAt = System.currentTimeMillis()) }
+                }
             } catch (cancelled: kotlinx.coroutines.CancellationException) {
                 opened?.close()
                 throw cancelled
@@ -117,6 +137,70 @@ internal class NativeFeatures(
         }
         return true
     }
+
+    fun openZotero(target: ZoteroPdfTarget): Boolean {
+        if (reader.state.draft != null || reader.state.pendingWrites > 0) {
+            if (!confirmNative("Discard the annotation draft and pending changes before opening another PDF?")) return false
+        }
+        val version = ++documentVersion
+        flushReadingPosition()
+        opening?.cancel()
+        positionKey = null
+        paper = target.item.toNativePaper(target.groupId)
+        zoteroTarget = target
+        error = null
+        agent.stop()
+        agent = createAgent()
+        reader.close()
+        document?.close()
+        document = null
+        openingPdf = true
+        opening = scope.launch {
+            var opened: PdfDocument? = null
+            try {
+                val userId = store.settings.value.zoteroUserId.trim()
+                val apiKey = secrets.read(SecretKey.ZOTERO).orEmpty()
+                require(store.settings.value.zoteroEnabled) { "Enable Zotero in Provider settings first." }
+                require(apiKey.isNotBlank() && userId.isNotBlank()) { "Connect Zotero in Provider settings first." }
+                positionKey = "pdf/zotero/$userId/${target.groupId ?: "personal"}/${target.attachment.key}"
+                val position = store.settings.value.pdfReadingPositions[positionKey] ?: SavedPdfReadingPosition()
+                reader.updateConfig(ZoteroConfig(apiKey = apiKey, userId = userId, groupId = target.groupId))
+                assistant.updateHistoryAccount(userId)
+                assistant.selectZoteroPaper(target)
+                reader.open(target, PdfReadingPosition(position.pageIndex, position.fraction), position.zoom)
+                snapshotFlow { reader.loadedPdfBytes() to reader.state.loading }
+                    .first { (bytes, loading) -> bytes != null || !loading }
+                val bytes = requireNotNull(reader.loadedPdfBytes()) { reader.state.error ?: "Could not download the Zotero PDF." }
+                withContext(NonCancellable) { opened = openJvmPdfDocument(bytes) }
+                ensureActive()
+                val activeDocument = checkNotNull(opened)
+                document = activeDocument
+                reader.attachPageProvider(activeDocument.pageCount) { index ->
+                    activeDocument.render(index, maxOf(1.5f, reader.state.zoom * 1.5f))
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                opened?.close()
+                throw cancelled
+            } catch (exception: Exception) {
+                reportError("Could not open the Zotero PDF", exception)
+            } finally {
+                if (version == documentVersion) openingPdf = false
+            }
+        }
+        return true
+    }
+
+    fun retryOpen() {
+        val target = zoteroTarget
+        if (target != null) openZotero(target) else paper?.let(::open)
+    }
+
+    suspend fun attachPdf(paperId: String, source: String) {
+        val path = attachments.importPdf(source)
+        store.updatePaper(paperId) { it.copy(pdfPath = path) }
+    }
+
+    suspend fun importAttachment(source: String): String = attachments.importPdf(source)
 
     suspend fun importPdf(source: String): Paper {
         val path = attachments.importPdf(source)
@@ -142,17 +226,19 @@ internal class NativeFeatures(
         document?.close()
         document = null
         paper = null
+        zoteroTarget = null
+        positionKey = null
         openingPdf = false
         return true
     }
 
     suspend fun saveReadingPosition() {
-        val current = paper ?: return
+        val key = positionKey ?: return
         if (reader.state.pageCount == 0) return
         val state = reader.state
         store.updateSettings {
             it.copy(pdfReadingPositions = (it.pdfReadingPositions + (
-                "pdf/local/${current.id}" to SavedPdfReadingPosition(
+                key to SavedPdfReadingPosition(
                     state.readingPosition.pageIndex, state.readingPosition.fraction, state.zoom,
                 )
             )).toList().takeLast(200).toMap())

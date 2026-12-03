@@ -6,6 +6,7 @@ import com.paperconnekt.storage.InMemoryResearchStore
 import com.paperconnekt.storage.writePrivateFileAtomically
 import com.paperconnekt.domain.model.*
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -21,14 +22,22 @@ internal class NativeContestStore(
     private val directory: Path = configuredWorkspaceDirectory(),
 ) : InMemoryResearchStore() {
     private suspend fun transact(change: suspend PersistentResearchStore.() -> Unit) = mutex.withLock {
-        val current = PersistentResearchStore(NativeContestWorkspaceStorage(directory))
-        current.initialize()
-        current.change()
-        settingsState.value = current.settings.value
-        papersState.value = current.papers.value
-        graphsState.value = current.graphs.value
-        assistantSessionsState.value = current.assistantSessions.value
-        libraryEntriesState.value = current.libraryEntries.value
+        withContext(NonCancellable) {
+            val storage = NativeContestWorkspaceStorage(directory)
+            var pendingWrite: String? = null
+            // Collection moves can involve several store operations; publish one atomic disk write.
+            val current = PersistentResearchStore(object : WorkspaceStorage by storage {
+                override suspend fun write(content: String) { pendingWrite = content }
+            })
+            current.initialize()
+            current.change()
+            pendingWrite?.let { storage.write(it) }
+            settingsState.value = current.settings.value
+            papersState.value = current.papers.value
+            graphsState.value = current.graphs.value
+            assistantSessionsState.value = current.assistantSessions.value
+            libraryEntriesState.value = current.libraryEntries.value
+        }
     }
 
     suspend fun initialize() = transact { }
@@ -42,6 +51,26 @@ internal class NativeContestStore(
     override suspend fun removeAssistantSession(sessionId: String) = transact { removeAssistantSession(sessionId) }
     override suspend fun saveLibraryEntry(entry: LibraryEntry) = transact { saveLibraryEntry(entry) }
     override suspend fun removeLibraryEntry(entryId: String) = transact { removeLibraryEntry(entryId) }
+
+    suspend fun addLibraryPaper(paper: Paper) = transact {
+        if (papers.value.none { it.id == paper.id }) savePaper(paper)
+    }
+
+    suspend fun moveLibraryPaper(paper: Paper, folderId: String?) = transact {
+        require(papers.value.any { it.id == paper.id }) { "This paper was removed. Refresh the Library." }
+        require(folderId == null || libraryEntries.value.any { it.id == folderId && it.kind == LibraryEntryKind.FOLDER }) {
+            "This collection was removed. Refresh the Library."
+        }
+        libraryEntries.value.filter { it.kind == LibraryEntryKind.PAPER && it.paperId == paper.id }
+            .forEach { removeLibraryEntry(it.id) }
+        if (folderId != null) saveLibraryEntry(LibraryEntry(
+            id = "paper-${paper.id}-$folderId",
+            paperId = paper.id,
+            parentId = folderId,
+            label = paper.title,
+            kind = LibraryEntryKind.PAPER,
+        ))
+    }
 
     suspend fun savePositions(graphId: String, positions: Map<String, GraphNodePosition>) = transact {
         val graph = graphs.value.firstOrNull { it.id == graphId }
