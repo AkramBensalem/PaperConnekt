@@ -286,6 +286,7 @@
     <string name="zotero_enabled">Zotero activé</string>
     <string name="keep_zotero_optional">Garder Zotero facultatif</string>
     <string name="onboarding_setup_label">CONFIGUREZ VOTRE ESPACE DE RECHERCHE</string>
+    <string name="onboarding_step_progress">Étape %1$d sur %2$d</string>
     <string name="onboarding_feature_library">Gardez vos articles, PDF et notes à portée de main.</string>
     <string name="onboarding_feature_graph">Reliez les idées et voyez la forme de votre recherche.</string>
     <string name="onboarding_feature_assistant">Posez des questions et réfléchissez avec votre bibliothèque.</string>

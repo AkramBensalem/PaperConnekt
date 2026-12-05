@@ -83,7 +83,7 @@ class GlobalResearchAgentViewModel(
         private set
     var providerKeyMessage by mutableStateOf("Checking provider key…")
         private set
-    var selectedModel by mutableStateOf(ResearchAgentModels.GPT6_LUNA)
+    var selectedModel by mutableStateOf(ResearchAgentModels.GPT5_MINI)
         private set
     val liveSteps = mutableStateListOf<PaperAgentLiveStep>()
 

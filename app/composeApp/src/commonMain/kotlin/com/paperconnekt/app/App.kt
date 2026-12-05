@@ -65,12 +65,15 @@ fun PaperConnektApp(
     var currentDestination by remember { mutableStateOf<AppDestination?>(null) }
     var focusedWorkspaceOpen by remember { mutableStateOf(false) }
     var initializationError by remember(store) { mutableStateOf<String?>(null) }
+    var initialized by remember(store, secretStore) { mutableStateOf(false) }
     var attempt by remember(store) { mutableStateOf(0) }
     val workspaceLoadError = stringResource(Res.string.workspace_load_error)
-    LaunchedEffect(store, attempt) {
+    LaunchedEffect(store, secretStore, attempt) {
         initializationError = null
         try {
             store.initialize()
+            installJuryProviderDefaults(store, secretStore)
+            initialized = true
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (error: Exception) {
@@ -78,7 +81,6 @@ fun PaperConnektApp(
             initializationError = error.message ?: workspaceLoadError
         }
     }
-    val initialized by store.isInitialized.collectAsState()
     val settings by store.settings.collectAsState()
     SideEffect {
         menuState.workspaceReady = initialized && settings.onboardingCompleted

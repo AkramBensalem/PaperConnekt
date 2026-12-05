@@ -3,6 +3,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      secrets:
+        - jury_env
     ports:
       - "8080:8080"
     environment:
@@ -10,3 +12,7 @@ services:
       PAPERCONNEKT_PORT: 8080
       PAPERCONNEKT_WEB_DIR: /app/web
     restart: unless-stopped
+
+secrets:
+  jury_env:
+    file: .env

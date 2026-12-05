@@ -2,7 +2,6 @@ package com.paperconnekt.app.localization
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.key
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.platform.LocalLayoutDirection
 import com.paperconnekt.domain.model.LanguagePreference
@@ -16,9 +15,7 @@ fun AppLocale(
         LocalAppLocale provides language.resourceTag,
         LocalLayoutDirection provides language.layoutDirection,
     ) {
-        key(language) {
-            content()
-        }
+        content()
     }
 }
 

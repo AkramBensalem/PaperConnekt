@@ -11,6 +11,46 @@ integrations.
 The project is being prepared for the
 [KotlinConf Student Contest](https://kotlinconf.com/contest/).
 
+## Contest jury credentials
+
+> **Warning: jury evaluation only.** A build made with a populated root
+> `.env` embeds shared provider credentials in the Android app, desktop app,
+> web assets, and IntelliJ plugin. Anyone receiving those artifacts can extract
+> and reuse the credentials; browser users can inspect them directly. Do not
+> publish or distribute such builds beyond the jury. Use limited, revocable
+> keys and rotate them after evaluation. Do not put personal or production
+> credentials in a jury build.
+
+The `.env` file is private: do not commit it. For a jury build, obtain it
+securely from the project owner and place it at the repository root before
+building. Its variable names are shown
+in [`.env.example`](.env.example). Builds without it remain usable offline and
+require users to configure their own provider keys.
+
+On first launch, nonempty jury keys are installed only where no personal key
+is already saved. The Zotero key and numeric user ID are installed together
+only when they do not conflict with existing account settings. Replacing a key
+in Settings uses the personal key; clearing one removes it without restoring
+the jury key on later launches. Zotero and OpenAlex discovery still require
+their respective feature switches. Provider requests can send selected text,
+paper metadata, or PDFs to the configured provider and can incur charges.
+The default AI model is GPT-5 mini; choose another model in the assistant or
+graph if the evaluation key cannot access it.
+
+Build Android, desktop, web, or the IDEA plugin with the normal Gradle commands
+after placing `.env` in the root. Rebuild the artifacts after changing it; the
+running application does not read `.env`. For a jury Docker build, run:
+
+```bash
+docker compose build --no-cache
+docker compose up
+```
+
+The Docker build uses a BuildKit secret mount, but the resulting web assets,
+intermediate build outputs, and local build caches still contain the
+credentials. Keep them private. To build without jury credentials, copy
+`.env.example` to `.env` and rebuild without caching.
+
 ## What you can do
 
 | Area | In a sentence |
@@ -97,9 +137,12 @@ After installing Docker, the quickest start is:
 ```bash
 git clone https://github.com/AkramBensalem/PaperConnekt.git
 cd PaperConnekt
+cp .env.example .env
 docker compose up --build
 ```
 
+For jury evaluation, use the provided populated `.env` instead of copying the
+example; see [Contest jury credentials](#contest-jury-credentials).
 Open <http://localhost:8080>. Stop the server with `docker compose down`.
 The app stores workspace data in the browser; the container is only a static
 asset host.
@@ -139,8 +182,8 @@ Start at the [documentation hub](docs/README.md):
   an account or a required backend.
 - **Researcher-centred:** features support reading, connecting, and writing
   about literature rather than adding generic productivity overhead.
-- **Private by design:** provider credentials stay behind platform-specific
-  secure-storage abstractions and are used only when enabled.
+- **Private by design:** user-provided credentials use platform-specific
+  storage abstractions; jury builds are an explicit exception described above.
 - **Shared where useful, native where necessary:** domain logic and contracts
   are shared; launchers and host integrations follow each platform's
   conventions.
@@ -152,8 +195,9 @@ The contest application stores the workspace locally. Desktop data defaults to
 uses browser storage. Imported PDFs are copied into managed local storage.
 Provider credentials are not written into the workspace snapshot.
 
-Optional OpenAlex, Zotero, and AI integrations require explicit configuration.
-They do not turn the application into a mandatory cloud service.
+Optional OpenAlex, Zotero, and AI integrations use user-provided credentials,
+or the jury defaults described above when included in a build. They do not turn
+the application into a mandatory cloud service.
 
 ## Contributing
 

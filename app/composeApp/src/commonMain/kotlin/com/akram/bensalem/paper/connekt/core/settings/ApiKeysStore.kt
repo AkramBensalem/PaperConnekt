@@ -7,7 +7,7 @@ data class ApiKeys(
     val openAi: String = "",
     val mistral: String = "",
     val zotero: String = "",
-    val researchModel: String = "gpt-6-luna",
+    val researchModel: String = "gpt-5-mini",
 )
 
 interface ApiKeysStore {

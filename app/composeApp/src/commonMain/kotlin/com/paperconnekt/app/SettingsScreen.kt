@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -32,6 +34,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -39,10 +42,13 @@ import androidx.compose.ui.platform.LocalUriHandler
 import com.akram.bensalem.paper.connekt.feature.mcp.LocalMcpHost
 import com.paperconnekt.domain.model.LanguagePreference
 import com.paperconnekt.domain.model.ThemePreference
+import com.paperconnekt.domain.model.AppSettings
 import com.paperconnekt.secrets.SecretKey
 import com.paperconnekt.secrets.SecretStore
 import com.paperconnekt.storage.LocalResearchStore
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
+import io.github.aakira.napier.Napier
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
 import io.ktor.client.request.bearerAuth
@@ -151,6 +157,9 @@ fun SettingsScreen(
     var secretLoadFailed by remember { mutableStateOf(false) }
     var reloadSecretsToken by remember { mutableStateOf(0) }
     var feedback by remember { mutableStateOf<SettingsFeedback?>(null) }
+    var savingPreference by remember { mutableStateOf(false) }
+    var preferenceError by remember { mutableStateOf<String?>(null) }
+    var preferenceErrorIsLanguage by remember { mutableStateOf(false) }
     var providerFeedback by remember { mutableStateOf<ProviderFeedback?>(null) }
     val uriHandler = LocalUriHandler.current
     val httpClient = remember { HttpClient() }
@@ -160,6 +169,7 @@ fun SettingsScreen(
     val optionalOpenAlexDescription = stringResource(Res.string.optional_openalex_discovery)
     val searchByMeaningDescription = stringResource(Res.string.search_papers_by_meaning)
     val providerSettingsReadError = stringResource(Res.string.provider_readiness_unavailable)
+    val preferenceSaveError = stringResource(Res.string.onboarding_preference_save_error)
     val openAiName = stringResource(Res.string.openai)
     val mistralName = stringResource(Res.string.mistral)
     val zoteroName = stringResource(Res.string.zotero)
@@ -181,6 +191,25 @@ fun SettingsScreen(
     val mistralErrors = providerErrorMessages(mistralName)
     val zoteroErrors = providerErrorMessages(zoteroName)
     val openAlexErrors = providerErrorMessages(openAlexName)
+
+    fun savePreference(isLanguage: Boolean, update: (AppSettings) -> AppSettings) {
+        if (savingPreference) return
+        savingPreference = true
+        preferenceError = null
+        preferenceErrorIsLanguage = isLanguage
+        scope.launch {
+            try {
+                store.updateSettings(update)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Napier.e("Could not save workspace preference", error)
+                preferenceError = error.message ?: preferenceSaveError
+            } finally {
+                savingPreference = false
+            }
+        }
+    }
 
     LaunchedEffect(secretStore, reloadSecretsToken) {
         isLoadingSecrets = true
@@ -276,34 +305,44 @@ fun SettingsScreen(
                                 stringResource(Res.string.appearance_description),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            ThemePreference.values().forEach { preference ->
-                                val label = preference.localizedLabel()
-                                val accessibilityLabel = stringResource(Res.string.appearance_for, label)
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .semantics {
-                                            contentDescription = accessibilityLabel
-                                        },
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    RadioButton(
-                                        selected = settings.selectedTheme == preference,
-                                        onClick = {
-                                            scope.launch {
-                                                store.updateSettings {
-                                                    it.copy(selectedTheme = preference)
-                                                }
+                            if (!preferenceErrorIsLanguage) {
+                                preferenceError?.let {
+                                    Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                            Column(Modifier.selectableGroup()) {
+                                ThemePreference.values().forEach { preference ->
+                                    val label = preference.localizedLabel()
+                                    val accessibilityLabel = stringResource(Res.string.appearance_for, label)
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .semantics {
+                                                contentDescription = accessibilityLabel
                                             }
-                                        },
-                                    )
-                                    Column {
-                                        Text(label)
-                                        Text(
-                                            preference.localizedDescription(),
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            .selectable(
+                                                selected = settings.selectedTheme == preference,
+                                                enabled = !savingPreference,
+                                                role = Role.RadioButton,
+                                                onClick = {
+                                                    savePreference(isLanguage = false) { it.copy(selectedTheme = preference) }
+                                                },
+                                            ),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        RadioButton(
+                                            selected = settings.selectedTheme == preference,
+                                            onClick = null,
+                                            enabled = !savingPreference,
                                         )
+                                        Column {
+                                            Text(label)
+                                            Text(
+                                                preference.localizedDescription(),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -313,34 +352,44 @@ fun SettingsScreen(
                                 stringResource(Res.string.language_description),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            LanguagePreference.values().forEach { preference ->
-                                val label = preference.localizedLabel()
-                                val accessibilityLabel = stringResource(Res.string.language_for, label)
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .semantics {
-                                            contentDescription = accessibilityLabel
-                                        },
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    RadioButton(
-                                        selected = settings.selectedLanguage == preference,
-                                        onClick = {
-                                            scope.launch {
-                                                store.updateSettings {
-                                                    it.copy(selectedLanguage = preference)
-                                                }
+                            if (preferenceErrorIsLanguage) {
+                                preferenceError?.let {
+                                    Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                            Column(Modifier.selectableGroup()) {
+                                LanguagePreference.values().forEach { preference ->
+                                    val label = preference.localizedLabel()
+                                    val accessibilityLabel = stringResource(Res.string.language_for, label)
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .semantics {
+                                                contentDescription = accessibilityLabel
                                             }
-                                        },
-                                    )
-                                    Column {
-                                        Text(label)
-                                        Text(
-                                            preference.localizedDescription(),
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            .selectable(
+                                                selected = settings.selectedLanguage == preference,
+                                                enabled = !savingPreference,
+                                                role = Role.RadioButton,
+                                                onClick = {
+                                                    savePreference(isLanguage = true) { it.copy(selectedLanguage = preference) }
+                                                },
+                                            ),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        RadioButton(
+                                            selected = settings.selectedLanguage == preference,
+                                            onClick = null,
+                                            enabled = !savingPreference,
                                         )
+                                        Column {
+                                            Text(label)
+                                            Text(
+                                                preference.localizedDescription(),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1052,6 +1101,7 @@ private suspend fun requestKeyValidation(
         parameter("api_key", value)
         parameter("per-page", 1)
     }
+    SecretKey.JURY_DEFAULTS_INITIALIZED -> error("The jury defaults marker is not a provider credential.")
     SecretKey.MCP_TOKEN -> error("The MCP access token is local and has no provider to validate against.")
 }
 

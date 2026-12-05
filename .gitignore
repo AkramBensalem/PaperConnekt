@@ -10,6 +10,9 @@ local.properties
 .DS_Store
 
 # Local secrets and generated data
+.env
+.env.*
+!.env.example
 .paperconnekt/
 *.keystore
 *.jks

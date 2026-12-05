@@ -13,6 +13,7 @@ import com.intellij.openapi.fileChooser.FileChooserDescriptorFactory
 import com.intellij.openapi.project.Project
 import com.paperconnekt.domain.model.Paper
 import com.paperconnekt.domain.model.LibraryUiState
+import com.paperconnekt.app.installJuryProviderDefaults
 import com.paperconnekt.plugins.common.PluginWorkspaceSnapshot
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.FlowPreview
@@ -60,6 +61,7 @@ internal fun PaperConnektWorkspace(project: Project) {
             error = null
             try {
                 store.initialize()
+                installJuryProviderDefaults(store, features.secrets)
                 if (!initialized) {
                     libraryBrowsingState.value = store.settings.value.libraryUiState
                     try {

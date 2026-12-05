@@ -135,13 +135,13 @@ object ResearchAgentModels {
     val MISTRAL_MEDIUM_31 = ResearchAgentModel("mistral-medium-latest", "Mistral Medium 3.1", ResearchAgentProvider.MISTRAL)
     val all = listOf(GPT6_LUNA, GPT5_MINI, MISTRAL_MEDIUM_31)
 
-    fun fromId(id: String): ResearchAgentModel = all.firstOrNull { it.id == id } ?: GPT6_LUNA
+    fun fromId(id: String): ResearchAgentModel = all.firstOrNull { it.id == id } ?: GPT5_MINI
 }
 
 data class AgentCredentials(
     val openAiKey: String = "",
     val mistralKey: String = "",
-    val selectedModel: String = ResearchAgentModels.GPT6_LUNA.id,
+    val selectedModel: String = ResearchAgentModels.GPT5_MINI.id,
 )
 
 /**
@@ -399,7 +399,8 @@ fun localResearchAgent(
     modelOverride: String? = null,
     maxIterations: Int = DEFAULT_AGENT_MAX_ITERATIONS,
 ): ResearchAgent = KoogResearchAgent({
-    val selectedModel = modelOverride ?: ResearchAgentModels.GPT6_LUNA.id
+    val selectedModel = modelOverride
+        ?: com.akram.bensalem.paper.connekt.core.settings.createApiKeysStore().apiKeys.first().researchModel
     AgentCredentials(
         openAiKey = secretStore?.read(SecretKey.OPENAI).orEmpty(),
         mistralKey = secretStore?.read(SecretKey.MISTRAL).orEmpty(),

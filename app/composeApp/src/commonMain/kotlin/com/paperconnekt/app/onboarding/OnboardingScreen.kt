@@ -3,8 +3,6 @@ package com.paperconnekt.app.onboarding
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -19,7 +17,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -31,8 +33,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -43,6 +47,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.paperconnekt.app.resources.Res
@@ -81,6 +86,7 @@ import com.paperconnekt.app.resources.onboarding_preferences_description
 import com.paperconnekt.app.resources.onboarding_preferences_title
 import com.paperconnekt.app.resources.onboarding_preference_save_error
 import com.paperconnekt.app.resources.onboarding_setup_label
+import com.paperconnekt.app.resources.onboarding_step_progress
 import com.paperconnekt.app.resources.onboarding_storage_description
 import com.paperconnekt.app.resources.onboarding_storage_local
 import com.paperconnekt.app.resources.onboarding_storage_private
@@ -103,6 +109,7 @@ import com.paperconnekt.app.resources.zotero_enabled
 import com.paperconnekt.domain.model.LanguagePreference
 import com.paperconnekt.domain.model.ThemePreference
 import com.paperconnekt.storage.LocalResearchStore
+import io.github.aakira.napier.Napier
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.DrawableResource
@@ -118,8 +125,6 @@ fun OnboardingScreen(
     val storageReady by store.isInitialized.collectAsState()
     var step by remember { mutableStateOf(OnboardingStep.WELCOME) }
     var workspaceName by remember { mutableStateOf(settings.workspaceName) }
-    var selectedLanguage by remember { mutableStateOf(settings.selectedLanguage) }
-    var selectedTheme by remember { mutableStateOf(settings.selectedTheme) }
     var zoteroEnabled by remember { mutableStateOf(settings.zoteroEnabled) }
     var isSaving by remember { mutableStateOf(false) }
     var saveError by remember { mutableStateOf<String?>(null) }
@@ -128,16 +133,23 @@ fun OnboardingScreen(
     val stepIndex = steps.indexOf(step)
     val preferenceSaveError = stringResource(Res.string.onboarding_preference_save_error)
     val prepareError = stringResource(Res.string.onboarding_prepare_error)
+    val scrollState = rememberScrollState()
+    LaunchedEffect(step) { scrollState.scrollTo(0) }
 
     fun savePreference(update: (com.paperconnekt.domain.model.AppSettings) -> com.paperconnekt.domain.model.AppSettings) {
+        if (isSaving) return
+        isSaving = true
+        saveError = null
         scope.launch {
             try {
                 store.updateSettings(update)
-                saveError = null
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
+                Napier.e("Could not save onboarding preference", error)
                 saveError = error.message ?: preferenceSaveError
+            } finally {
+                isSaving = false
             }
         }
     }
@@ -152,14 +164,13 @@ fun OnboardingScreen(
                         onboardingCompleted = true,
                         workspaceName = workspaceName.trim().ifEmpty { "My research" },
                         zoteroEnabled = zoteroEnabled,
-                        selectedLanguage = selectedLanguage,
-                        selectedTheme = selectedTheme,
                     )
                 }
                 onFinished()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
+                Napier.e("Could not prepare workspace", error)
                 saveError = error.message ?: prepareError
             } finally {
                 isSaving = false
@@ -174,13 +185,15 @@ fun OnboardingScreen(
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
-                .verticalScroll(rememberScrollState()),
+                .verticalScroll(scrollState),
+            contentAlignment = Alignment.TopCenter,
         ) {
             val wide = maxWidth >= 900.dp
             val horizontalPadding = if (wide) 48.dp else 20.dp
 
             Column(
                 modifier = Modifier
+                    .widthIn(max = 1200.dp)
                     .fillMaxWidth()
                     .padding(horizontal = horizontalPadding, vertical = if (wide) 36.dp else 20.dp),
                 verticalArrangement = Arrangement.spacedBy(24.dp),
@@ -197,17 +210,17 @@ fun OnboardingScreen(
                         OnboardingHero(modifier = Modifier.weight(0.9f))
                         OnboardingCard(
                             modifier = Modifier.weight(1.1f),
+                            showWelcomeIllustration = false,
                             step = step,
                             workspaceName = workspaceName,
-                            selectedLanguage = selectedLanguage,
-                            selectedTheme = selectedTheme,
+                            selectedLanguage = settings.selectedLanguage,
+                            selectedTheme = settings.selectedTheme,
                             zoteroEnabled = zoteroEnabled,
                             storageReady = storageReady,
                             onLanguageSelected = {
-                                selectedLanguage = it
+                                savePreference { settings -> settings.copy(selectedLanguage = it) }
                             },
                             onThemeSelected = {
-                                selectedTheme = it
                                 savePreference { settings -> settings.copy(selectedTheme = it) }
                             },
                             onWorkspaceNameChanged = { workspaceName = it },
@@ -222,19 +235,17 @@ fun OnboardingScreen(
                         )
                     }
                 } else {
-                    OnboardingHero()
                     OnboardingCard(
                         step = step,
                         workspaceName = workspaceName,
-                        selectedLanguage = selectedLanguage,
-                        selectedTheme = selectedTheme,
+                        selectedLanguage = settings.selectedLanguage,
+                        selectedTheme = settings.selectedTheme,
                         zoteroEnabled = zoteroEnabled,
                         storageReady = storageReady,
                         onLanguageSelected = {
-                            selectedLanguage = it
+                            savePreference { settings -> settings.copy(selectedLanguage = it) }
                         },
                         onThemeSelected = {
-                            selectedTheme = it
                             savePreference { settings -> settings.copy(selectedTheme = it) }
                         },
                         onWorkspaceNameChanged = { workspaceName = it },
@@ -292,27 +303,31 @@ private fun ProgressHeader(
     currentStep: Int,
     totalSteps: Int,
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        repeat(totalSteps) { index ->
-            Box(
-                modifier = Modifier
-                    .height(6.dp)
-                    .width(if (index <= currentStep) 54.dp else 34.dp)
-                    .clip(CircleShape)
-                    .background(
-                        if (index <= currentStep) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainerHighest
-                        },
-                    ),
-            )
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = stringResource(Res.string.onboarding_step_progress, currentStep + 1, totalSteps),
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            repeat(totalSteps) { index ->
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(6.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (index <= currentStep) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHighest
+                            },
+                        ),
+                )
+            }
         }
     }
 }
@@ -346,11 +361,6 @@ private fun OnboardingHero(modifier: Modifier = Modifier) {
             modifier = Modifier
                 .fillMaxWidth()
                 .height(170.dp),
-        )
-        Text(
-            text = stringResource(Res.string.welcome_to_paperconnekt),
-            style = MaterialTheme.typography.displaySmall,
-            color = MaterialTheme.colorScheme.onPrimaryContainer,
         )
         Text(
             text = stringResource(Res.string.onboarding_description),
@@ -418,6 +428,7 @@ private fun FeatureRow(
 @Composable
 private fun OnboardingCard(
     modifier: Modifier = Modifier,
+    showWelcomeIllustration: Boolean = true,
     step: OnboardingStep,
     workspaceName: String,
     selectedLanguage: LanguagePreference,
@@ -445,12 +456,13 @@ private fun OnboardingCard(
             verticalArrangement = Arrangement.spacedBy(24.dp),
         ) {
             when (step) {
-                OnboardingStep.WELCOME -> WelcomeStep()
+                OnboardingStep.WELCOME -> WelcomeStep(showIllustration = showWelcomeIllustration)
                 OnboardingStep.PREFERENCES -> PreferencesStep(
                     selectedLanguage = selectedLanguage,
                     selectedTheme = selectedTheme,
                     onLanguageSelected = onLanguageSelected,
                     onThemeSelected = onThemeSelected,
+                    enabled = !isSaving,
                 )
                 OnboardingStep.WORKSPACE -> WorkspaceStep(
                     workspaceName = workspaceName,
@@ -531,11 +543,19 @@ private fun OnboardingCard(
 }
 
 @Composable
-private fun WelcomeStep() {
+private fun WelcomeStep(showIllustration: Boolean) {
     StepHeading(
         title = stringResource(Res.string.welcome_to_paperconnekt),
         description = stringResource(Res.string.onboarding_description),
     )
+    if (showIllustration) {
+        Image(
+            painter = painterResource(Res.drawable.undraw_reading),
+            contentDescription = null,
+            contentScale = ContentScale.Fit,
+            modifier = Modifier.fillMaxWidth().height(160.dp),
+        )
+    }
 }
 
 @Composable
@@ -544,6 +564,7 @@ private fun PreferencesStep(
     selectedTheme: ThemePreference,
     onLanguageSelected: (LanguagePreference) -> Unit,
     onThemeSelected: (ThemePreference) -> Unit,
+    enabled: Boolean,
 ) {
     StepHeading(
         title = stringResource(Res.string.onboarding_preferences_title),
@@ -556,6 +577,7 @@ private fun PreferencesStep(
         label = { it.localizedLabel() },
         description = { it.localizedDescription() },
         onSelected = onLanguageSelected,
+        enabled = enabled,
     )
     PreferenceGroup(
         title = stringResource(Res.string.appearance),
@@ -564,6 +586,7 @@ private fun PreferencesStep(
         label = { it.localizedLabel() },
         description = { it.localizedDescription() },
         onSelected = onThemeSelected,
+        enabled = enabled,
     )
 }
 
@@ -575,15 +598,24 @@ private fun <T> PreferenceGroup(
     label: @Composable (T) -> String,
     description: @Composable (T) -> String,
     onSelected: (T) -> Unit,
+    enabled: Boolean,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(
+        modifier = Modifier.selectableGroup(),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
         Text(title, style = MaterialTheme.typography.titleMedium)
         options.forEach { option ->
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(MaterialTheme.shapes.medium)
-                    .clickable { onSelected(option) }
+                    .selectable(
+                        selected = option == selected,
+                        enabled = enabled,
+                        role = Role.RadioButton,
+                        onClick = { onSelected(option) },
+                    )
                     .border(
                         BorderStroke(
                             1.dp,
@@ -607,7 +639,8 @@ private fun <T> PreferenceGroup(
                 ) {
                     RadioButton(
                         selected = option == selected,
-                        onClick = { onSelected(option) },
+                        onClick = null,
+                        enabled = enabled,
                     )
                     Column {
                         Text(label(option), style = MaterialTheme.typography.titleSmall)
@@ -662,7 +695,11 @@ private fun OptionalToolsStep(
         modifier = Modifier
             .fillMaxWidth()
             .clip(MaterialTheme.shapes.medium)
-            .clickable { onZoteroEnabledChanged(!zoteroEnabled) },
+            .toggleable(
+                value = zoteroEnabled,
+                role = Role.Switch,
+                onValueChange = onZoteroEnabledChanged,
+            ),
         color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Row(
@@ -686,9 +723,9 @@ private fun OptionalToolsStep(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            RadioButton(
-                selected = zoteroEnabled,
-                onClick = { onZoteroEnabledChanged(!zoteroEnabled) },
+            Switch(
+                checked = zoteroEnabled,
+                onCheckedChange = null,
             )
         }
     }

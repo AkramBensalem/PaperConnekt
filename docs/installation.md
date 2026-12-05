@@ -23,6 +23,7 @@ Windows, or Docker Engine and the Compose plugin on Linux, then run:
 ```bash
 git clone https://github.com/AkramBensalem/PaperConnekt.git
 cd PaperConnekt
+cp .env.example .env
 docker compose up --build
 ```
 
@@ -32,6 +33,10 @@ the app with `Ctrl+C`, or from another terminal run:
 ```bash
 docker compose down
 ```
+
+The Compose build requires a root `.env`; the example above is empty. For the
+jury-only populated file and its security warning, see
+[Contest jury credentials](../README.md#contest-jury-credentials).
 
 The web target stores workspace data in the browser. The container is only a
 local static asset host; it is not a database or remote service.
@@ -126,6 +131,11 @@ Install the prerequisites above, then open the repository root in Android
 Studio or IntelliJ IDEA with Kotlin Multiplatform support. Allow Gradle to
 import the project. Do not commit `local.properties`, IDE files, build output,
 provider keys, or local workspace data.
+
+For jury evaluation only, a root `.env` can supply build-time provider defaults
+for Android, desktop, web, and the IntelliJ plugin. See the
+[jury instructions and warning](../README.md#contest-jury-credentials);
+distributing a jury build exposes those credentials.
 
 The regular desktop and web server modules use JDK 17. The IntelliJ plugin is
 built against the IntelliJ 2026.2 platform and uses a JDK 21 toolchain for that

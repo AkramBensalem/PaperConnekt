@@ -11,5 +11,7 @@ kotlin-js-store
 **/build
 build
 local.properties
+.env
+.env.*
 *.iml
 *.log

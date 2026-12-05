@@ -82,7 +82,7 @@ class PaperAgentViewModel(
         private set
     var annotationAiError by mutableStateOf<String?>(null)
         private set
-    var selectedModel by mutableStateOf(ResearchAgentModels.GPT6_LUNA)
+    var selectedModel by mutableStateOf(ResearchAgentModels.GPT5_MINI)
         private set
     /** Changes made during the current run, shown live while the agent works. */
     val liveActions = mutableStateListOf<PaperAgentAction>()

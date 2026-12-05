@@ -27,8 +27,8 @@ fun main() {
             }
         }
         PaperConnektApp(
-            secretStore = BrowserSecretStore(),
-            workspaceStorage = BrowserWorkspaceStorage(),
+            secretStore = remember { BrowserSecretStore() },
+            workspaceStorage = remember { BrowserWorkspaceStorage() },
             pdfAttachments = BrowserPdfAttachmentUi(),
             initialDestination = initialDestination,
             requestedDestination = requestedDestination,

@@ -374,6 +374,7 @@
     <string name="zotero_enabled">Zotero enabled</string>
     <string name="keep_zotero_optional">Keep Zotero optional</string>
     <string name="onboarding_setup_label">SET UP YOUR RESEARCH SPACE</string>
+    <string name="onboarding_step_progress">Step %1$d of %2$d</string>
     <string name="onboarding_feature_library">Keep papers, PDFs, and notes close at hand.</string>
     <string name="onboarding_feature_graph">Connect ideas and see the shape of your research.</string>
     <string name="onboarding_feature_assistant">Ask questions and think alongside your library.</string>

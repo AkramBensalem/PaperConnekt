@@ -40,6 +40,7 @@ kotlin {
         kotlin.include(
             "com/paperconnekt/idea/**",
             "com/paperconnekt/app/GlobalResearchAgentViewModel.kt",
+            "com/paperconnekt/app/JuryProviderDefaults.kt",
             "com/paperconnekt/app/legacygraph/GraphModels.kt",
             "com/paperconnekt/app/legacygraph/GraphFiltering.kt",
             "com/paperconnekt/app/legacygraph/GraphSidebarSupport.kt",

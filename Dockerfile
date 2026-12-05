@@ -5,10 +5,13 @@ WORKDIR /workspace
 COPY . .
 
 RUN --mount=type=cache,target=/root/.gradle,sharing=locked \
+    --mount=type=secret,id=jury_env,required=false \
+    if [ -f /run/secrets/jury_env ]; then cp /run/secrets/jury_env /workspace/.env; fi && \
     sed -i 's/\r$//' gradlew && \
     ./gradlew --no-daemon --build-cache \
     :app:web:wasmJsBrowserDistribution \
-    :app:webServer:installDist
+    :app:webServer:installDist && \
+    rm -f /workspace/.env
 
 ARG PDFIUM_READER_TAG=v158.0.8111.0
 ARG PDFIUM_BINARY_TAG=chromium/8111

@@ -83,7 +83,8 @@ math/editor styles keep their existing specialized font families.
 
 `shared/domain` has no UI or network dependency. `shared/storage` owns local
 repositories and can later add platform persistence without changing feature APIs.
-`shared/secrets` exposes only a secure-storage contract. Native plugin modules may
+`shared/secrets` exposes the credential-storage contract and optional build-time
+jury defaults. Native plugin modules may
 consume the same domain models but must not introduce Supabase or remote session
 requirements.
 
@@ -93,11 +94,21 @@ configured and never repopulates a saved key into the UI; Android and desktop
 continue to own their respective secret-storage boundaries. OpenAlex discovery
 and Zotero remain explicitly optional settings, so local collection and assistant
 history remain usable without network access or an account.
+Onboarding and Settings save language and appearance choices as they are selected,
+apply the theme and available translated resources after the local write succeeds,
+and show save errors for retry. Language changes retain the current screen and
+in-progress onboarding data; Arabic also changes the layout direction. The
+onboarding flow uses a compact single-column layout on narrow screens and shows
+progress through setup.
 OCR and paper-agent features read their provider keys from that same secret
 boundary. Missing keys block the corresponding request; rejected keys and
 network failures are shown as actionable provider errors, while local reading,
 notes, and saved research remain available offline. A saved key is not treated
 as validated until its provider accepts a request.
+Jury builds embed credentials from the root `.env` and install them once into
+the platform store without replacing existing credentials. These builds are not
+secret-safe and are intended only for jury evaluation; see the
+[README warning](../README.md#contest-jury-credentials).
 
 The contest workspace is persisted as a versioned JSON snapshot by
 `PersistentResearchStore`. Desktop stores it at
