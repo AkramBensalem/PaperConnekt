@@ -157,7 +157,9 @@ fun PaperConnektApp(
                             ) {
                                 Box(Modifier.fillMaxSize()) {
                                     Column(Modifier.fillMaxSize()) {
-                                        if (!mobileDrawerOpen &&
+                                        if (settings.onboardingCompleted &&
+                                            currentDestination != AppDestination.ONBOARDING &&
+                                            !mobileDrawerOpen &&
                                             currentDestination !in setOf(
                                                 AppDestination.GRAPH,
                                                 AppDestination.GRAPH_CANVAS,
