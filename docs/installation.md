@@ -35,8 +35,12 @@ docker compose down
 ```
 
 The Compose build requires a root `.env`; the example above is empty. For the
-jury-only populated file and its security warning, see
-[Contest jury credentials](../README.md#contest-jury-credentials).
+jury, download the populated [`.env` file from Google Drive](https://drive.google.com/file/d/1_1fFBRps-Hjz89v49XXC3dYNT1SX7CZ2/view?usp=sharing)
+and place it at the repository root, named `.env`, **before building**. This
+provides jury credentials so you can try the provider integrations without
+adding your own keys. See
+[Contest jury credentials](../README.md#contest-jury-credentials) for the
+security warning.
 
 The web target stores workspace data in the browser. The container is only a
 local static asset host; it is not a database or remote service.
@@ -132,9 +136,11 @@ Studio or IntelliJ IDEA with Kotlin Multiplatform support. Allow Gradle to
 import the project. Do not commit `local.properties`, IDE files, build output,
 provider keys, or local workspace data.
 
-For jury evaluation only, a root `.env` can supply build-time provider defaults
-for Android, desktop, web, and the IntelliJ plugin. See the
-[jury instructions and warning](../README.md#contest-jury-credentials);
+For jury evaluation only, download the populated [`.env` file from Google Drive](https://drive.google.com/file/d/1_1fFBRps-Hjz89v49XXC3dYNT1SX7CZ2/view?usp=sharing)
+and place it at the repository root, named `.env`, **before building**. It
+supplies build-time provider defaults for Android, desktop, web, and the
+IntelliJ plugin, so you can try the integrations without adding your own keys.
+See the [jury instructions and warning](../README.md#contest-jury-credentials);
 distributing a jury build exposes those credentials.
 
 The regular desktop and web server modules use JDK 17. The IntelliJ plugin is

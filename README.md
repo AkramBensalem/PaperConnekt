@@ -21,11 +21,13 @@ The project is being prepared for the
 > keys and rotate them after evaluation. Do not put personal or production
 > credentials in a jury build.
 
-The `.env` file is private: do not commit it. For a jury build, obtain it
-securely from the project owner and place it at the repository root before
-building. Its variable names are shown
-in [`.env.example`](.env.example). Builds without it remain usable offline and
-require users to configure their own provider keys.
+The jury `.env` file is available
+[here](https://drive.google.com/file/d/1_1fFBRps-Hjz89v49XXC3dYNT1SX7CZ2/view?usp=sharing).
+Download it and place it at the repository root with the filename `.env`
+**before building**. This lets the jury try the provider integrations without
+adding their own keys. The file is private: do not commit it. Its variable names
+are shown in [`.env.example`](.env.example). Builds without it remain usable
+offline and require users to configure their own provider keys.
 
 On first launch, nonempty jury keys are installed only where no personal key
 is already saved. The Zotero key and numeric user ID are installed together
