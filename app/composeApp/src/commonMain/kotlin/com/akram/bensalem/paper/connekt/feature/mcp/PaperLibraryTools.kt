@@ -26,6 +26,8 @@ import com.paperconnekt.knowledge.PaperIndex
 import com.paperconnekt.knowledge.PaperRetriever
 import com.paperconnekt.knowledge.RetrievalQuery
 import com.paperconnekt.knowledge.RetrievedChunk
+import com.paperconnekt.domain.model.Paper
+import com.paperconnekt.domain.model.ResearchGraph
 import com.paperconnekt.storage.LocalResearchStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
@@ -89,6 +91,10 @@ class PaperLibrary(
     private var zoteroSource: String? = null
     private var zoteroPapers: List<LibraryPaper> = emptyList()
     private val zoteroLock = Mutex()
+
+    internal fun graphs(): List<ResearchGraph> = store.graphs.value
+
+    internal fun localPapers(): List<Paper> = store.papers.value
 
     suspend fun papers(includeArchived: Boolean = false): List<LibraryPaper> {
         val local = store.papers.value.map { paper ->

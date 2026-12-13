@@ -34,7 +34,7 @@ fun paperConnektMcpServer(
     clock: () -> Long = { kotlin.time.Clock.System.now().toEpochMilliseconds() },
     onActivity: (McpActivity) -> Unit = {},
 ): McpServer {
-    val readTools = paperLibraryTools(library).map { it.toMcpTool(readOnly = true) }
+    val readTools = (paperLibraryTools(library) + graphMcpTools(library)).map { it.toMcpTool(readOnly = true) }
     val writeTools = paperLibraryTools(library, ideas)
         .filter { it.name in PaperLibraryWriteTools }
         .map { it.toMcpTool(readOnly = false) }
@@ -111,4 +111,10 @@ private const val MCP_INSTRUCTIONS =
     "PaperConnekt exposes the user's local research library. Work cheaply: call list_papers or search_library to find " +
         "papers, get_paper or get_outline for structure, search_paper for the passages that answer a question, and " +
         "read_chunks for their full text. Use read_pages only when passages are not enough. Cite the paper ID, page " +
-        "and chunk ID of every claim. Papers become searchable after the user opens them once in PaperConnekt."
+        "and chunk ID of every claim. Papers become searchable after the user opens them once in PaperConnekt. " +
+        "For a research graph, use list_graphs to find its ID, get_graph for its summary, and paginate through " +
+        "list_graph_papers and list_graph_connections for its saved nodes and edges. Graph-discovered papers may " +
+        "not be in the library or have full text. For a full inventory use list_graph_papers with detail=compact " +
+        "and page_size=200; fetch every page, check the total and graph_updated_at, and report missing metadata. " +
+        "Use status=not_disqualified to exclude disqualified nodes if requested; not disqualified does not mean approved. " +
+        "Graph tools read saved data and do not open the graph UI."

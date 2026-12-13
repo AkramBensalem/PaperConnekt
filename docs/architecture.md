@@ -285,9 +285,11 @@ VS Code Copilot and Cursor use the library. It is off by default. When enabled,
 and requires a bearer token stored in the platform secret store;
 `PaperConnekt --mcp` serves the same tools over stdio for clients that launch
 servers themselves. The tools (`list_papers`, `search_library`, `search_paper`,
-`read_chunks`, …) are ordinary `AgentTool`s built on `PaperLibrary`, which
+`read_chunks`, `list_graphs`, `get_graph`, `list_graph_papers`,
+`list_graph_connections`, …) are ordinary `AgentTool`s built on `PaperLibrary`, which
 reuses the reader's knowledge cache, so clients retrieve cited passages instead
-of whole papers. They are read-only unless the user allows adding idea notes,
+of whole papers. Graph tools expose saved nodes and connections, not the filtered
+canvas or UI actions; stdio sees the workspace snapshot from launch. They are read-only unless the user allows adding idea notes,
 and Settings lists every request. Android does not host a server.
 [AI agent architecture](ai-agent-architecture.md) describes the planned phases.
 

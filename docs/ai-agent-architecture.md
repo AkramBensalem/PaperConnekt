@@ -201,8 +201,22 @@ flowchart LR
   | `read_chunks` | Full text of cited chunks, with optional neighbours |
   | `read_pages` | Up to five pages, as a fallback |
   | `search_library` | BM25 over every converted paper in parallel (4 at a time, up to 60 papers), best passages per paper |
+  | `list_graphs` | Find saved graphs by name, with IDs and saved node and connection counts |
+  | `get_graph` | Graph summary and display filters |
+  | `list_graph_papers` | Paginated saved nodes and metadata, including graph-discovered papers and missing metadata |
+  | `list_graph_connections` | Paginated saved edges, including their types and endpoint IDs |
   | `add_idea_note` | Write scope only: adds a note to a paper's Idea Board |
 
+- **Graph access.** Graph tools are read-only and do not open the graph UI. They expose saved graph data, including
+  nodes or edges hidden by display filters; their counts can therefore differ from the visible canvas. Discovered
+  papers are graph metadata, not necessarily saved library papers with searchable full text. The HTTP host reads the
+  running app's store; the stdio host reads a snapshot at launch, so restart the client after graph changes.
+  For a large inventory, request `list_graph_papers` with `detail: "compact"` and `page_size: 200` and fetch every
+  page. Use `status: "not_disqualified"` to exclude disqualified nodes when appropriate; this does not assert that
+  remaining nodes were reviewed or approved. `total` is the filtered count and `saved_node_count` is the full count.
+  Compact records retain IDs, titles, authors, years, DOIs, seed and disqualification flags, and missing-metadata
+  markers, but omit abstracts. For full metadata use `detail: "full"`. Connections also accept `page_size: 200`.
+  Check all page totals and `graph_updated_at` where available; if the graph changes while paging, restart the inventory.
 - **Host (`app/desktop`).** `DesktopMcpHost` implements the common `McpHost` contract: it starts the HTTP transport
   when Settings → AI tools (MCP) is on, restarts it when the port or token changes, and keeps the last 200 requests
   (tool, client, duration, arguments or error, and embedding calls with their token estimate) for the Settings log.
@@ -264,7 +278,7 @@ Settings → AI tools (MCP) copies these snippets with the real endpoint and tok
 1. **Knowledge core (implemented):** `shared/knowledge` with `MarkdownChunker`, BM25 `PaperIndex` and the `PaperRetriever` extension point; `search_paper` (relevant and exact modes), `read_chunks` and `get_outline` with citations; a paper map instead of the full text for papers over 24,000 characters; retrieved passages for annotation AI actions. The index is in memory (`PaperKnowledgeCache`) and rebuilt from the Markdown; a persisted store arrives with embeddings in phase 3.
 2. **Graph strategy and streaming (core implemented):** `paper_research` graph with streamed model nodes and parallel tool execution, `AgentEvent` flow, streaming chat with live steps, deterministic citation verifier, Sources section, real token usage. Deferred: cheap-model router, skill subgraphs, `nodeLLMCompressHistory`, bbox flash on a source.
 3. **Embeddings (implemented):** automatic when a Mistral or OpenAI key exists, with a Settings → Paper search switch; incremental, content-hashed vectors stored on device; hybrid BM25 + cosine retrieval with RRF in `search_paper` and annotation AI actions; ranks shown in tool output and Sources; embedding usage and cost in the dashboard. Deferred: embedding progress in the reader, library-wide vectors (phase 5).
-4. **MCP server (implemented):** `shared/mcp` protocol core with Streamable HTTP and stdio transports; library-level tools (`list_papers`, `get_paper`, `get_outline`, `search_paper`, `read_chunks`, `read_pages`, `search_library`, opt-in `add_idea_note`) over `PaperLibrary`; desktop host with Settings (switch, port, token, client snippets, request log) and `PaperConnekt --mcp`. Deferred: agent-as-a-tool, MCP resources, SSE.
+4. **MCP server (implemented):** `shared/mcp` protocol core with Streamable HTTP and stdio transports; library and read-only graph tools over `PaperLibrary`, plus opt-in `add_idea_note`; desktop host with Settings (switch, port, token, client snippets, request log) and `PaperConnekt --mcp`. Deferred: agent-as-a-tool, MCP resources, SSE.
 5. **Parallel and multi-paper work:** parallel critics, cross-paper sub-agents, library-wide search, persistence checkpoints.
 6. **Quality:** a small evaluation set (questions to expected pages), a retrieval hit-rate report, and documentation.
 

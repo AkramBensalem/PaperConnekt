@@ -5,6 +5,9 @@ import com.akram.bensalem.paper.connekt.feature.assistant.OcrDocument
 import com.akram.bensalem.paper.connekt.feature.assistant.PaperKnowledgeCache
 import com.akram.bensalem.paper.connekt.feature.assistant.PdfMarkdownStore
 import com.paperconnekt.domain.model.Paper
+import com.paperconnekt.domain.model.ConnectionType
+import com.paperconnekt.domain.model.GraphConnection
+import com.paperconnekt.domain.model.ResearchGraph
 import com.paperconnekt.knowledge.MemoryVectorStore
 import com.paperconnekt.mcp.McpServer
 import com.paperconnekt.storage.PersistentResearchStore
@@ -118,6 +121,139 @@ class PaperLibraryMcpTest {
         assertEquals("integer", properties["max_results"]!!.jsonObject["type"]!!.jsonPrimitive.content)
         assertEquals(listOf("relevant", "exact"), properties["mode"]!!.jsonObject["enum"]!!.jsonArray.map { it.jsonPrimitive.content })
         assertEquals(listOf("paper_id", "query"), search["required"]!!.jsonArray.map { it.jsonPrimitive.content })
+    }
+
+    @Test
+    fun exposesSavedGraphNodesAndConnectionsAcrossPages() = runTest {
+        val store = PersistentResearchStore(MemoryWorkspace())
+        store.initialize()
+        store.savePaper(Paper(id = "p0", title = "Library seed"))
+        val ids = (0 until 383).map { "p$it" }
+        val edges = (0 until 420).map { GraphConnection(ids[it % ids.size], ids[(it + 1) % ids.size], ConnectionType.CITATION) }
+        store.saveGraph(ResearchGraph(
+            id = "g1",
+            name = "Digital Game-Based Vocabulary Learning",
+            paperIds = ids,
+            connections = edges,
+            discoveredPapers = listOf(Paper(id = "p0", title = "Older seed metadata")) +
+                (1 until 382).map { Paper(id = "p$it", title = "Discovered $it", abstractText = "Abstract $it") },
+            disqualifiedPaperIds = setOf("p1"),
+        ))
+        val server = paperConnektMcpServer(PaperLibrary(store, FakeMarkdown(emptyMap()), knowledge), ideas, { false })
+        val toolsRequest = """{"jsonrpc":"2.0","id":1,"method":"tools/list"}"""
+        val tools = Json.parseToJsonElement(server.handle(toolsRequest)!!).jsonObject["result"]!!.jsonObject["tools"]!!.jsonArray
+        val graphTools = tools.map { it.jsonObject }.filter { it["name"]!!.jsonPrimitive.content in
+            setOf("list_graphs", "get_graph", "list_graph_papers", "list_graph_connections") }
+        assertEquals(4, graphTools.size)
+        assertTrue(graphTools.all { it["annotations"]!!.jsonObject["readOnlyHint"]!!.jsonPrimitive.content == "true" })
+
+        fun JsonObject.data() = Json.parseToJsonElement(text()).jsonObject
+        val graphs = server.call("list_graphs", """{"query":"vocabulary"}""").data()
+        assertEquals("g1", graphs["graphs"]!!.jsonArray[0].jsonObject["id"]!!.jsonPrimitive.content)
+        val summary = server.call("get_graph", """{"graph_id":"g1"}""").data()["graph"]!!.jsonObject
+        assertEquals("383", summary["node_count"]!!.jsonPrimitive.content)
+        assertEquals("420", summary["connection_count"]!!.jsonPrimitive.content)
+        val first = server.call("list_graph_papers", """{"graph_id":"g1"}""").data()
+        assertEquals("20", first["total_pages"]!!.jsonPrimitive.content)
+        val firstPapers = first["papers"]!!.jsonArray.map { it.jsonObject }
+        assertEquals("Library seed", firstPapers[0]["title"]!!.jsonPrimitive.content)
+        assertEquals("true", firstPapers[0]["seed"]!!.jsonPrimitive.content)
+        assertEquals("Discovered 1", firstPapers[1]["title"]!!.jsonPrimitive.content)
+        assertEquals("true", firstPapers[1]["disqualified"]!!.jsonPrimitive.content)
+        val last = server.call("list_graph_papers", """{"graph_id":"g1","page":20}""").data()
+        assertEquals(3, last["papers"]!!.jsonArray.size)
+        assertEquals("false", last["papers"]!!.jsonArray.last().jsonObject["metadata_available"]!!.jsonPrimitive.content)
+        val allIds = (1..20).flatMap { page ->
+            server.call("list_graph_papers", """{"graph_id":"g1","page":$page}""").data()["papers"]!!.jsonArray
+                .map { it.jsonObject["id"]!!.jsonPrimitive.content }
+        }
+        assertEquals(ids, allIds)
+        val connections = server.call("list_graph_connections", """{"graph_id":"g1","page":9}""").data()
+        assertEquals("9", connections["total_pages"]!!.jsonPrimitive.content)
+        assertEquals(20, connections["connections"]!!.jsonArray.size)
+        assertEquals("CITATION", connections["connections"]!!.jsonArray[0].jsonObject["type"]!!.jsonPrimitive.content)
+        val allEdges = (1..9).flatMap { page ->
+            server.call("list_graph_connections", """{"graph_id":"g1","page":$page}""").data()["connections"]!!.jsonArray
+                .map {
+                    val edge = it.jsonObject
+                    GraphConnection(
+                        edge["from_paper_id"]!!.jsonPrimitive.content,
+                        edge["to_paper_id"]!!.jsonPrimitive.content,
+                        ConnectionType.valueOf(edge["type"]!!.jsonPrimitive.content),
+                    )
+                }
+        }
+        assertEquals(edges, allEdges)
+        assertTrue(server.call("list_graph_papers", """{"graph_id":"g1","page":21}""").isError())
+        assertTrue(server.call("list_graph_connections", """{"graph_id":"g1","page":0}""").isError())
+        assertTrue(server.call("get_graph", """{"graph_id":"missing"}""").isError())
+
+        store.saveGraph(ResearchGraph(id = "empty", name = "Empty"))
+        val empty = server.call("list_graph_connections", """{"graph_id":"empty"}""").data()
+        assertEquals("1", empty["total_pages"]!!.jsonPrimitive.content)
+        assertTrue(empty["connections"]!!.jsonArray.isEmpty())
+    }
+
+    @Test
+    fun inventoriesLargeGraphsWithCompactPagesAndDisqualificationFilter() = runTest {
+        val store = PersistentResearchStore(MemoryWorkspace())
+        store.initialize()
+        val ids = (0 until 777).map { "p$it" }
+        val excluded = ids.filterIndexed { index, _ -> index % 3 == 0 }.toSet()
+        val edges = (0 until 831).map {
+            GraphConnection(ids[it % ids.size], ids[(it + 1) % ids.size], ConnectionType.CITATION)
+        }
+        store.saveGraph(ResearchGraph(
+            id = "large",
+            name = "Large graph",
+            paperIds = ids,
+            connections = edges,
+            discoveredPapers = ids.dropLast(1).map { Paper(id = it, title = "Title $it", abstractText = "Long abstract") },
+            disqualifiedPaperIds = excluded,
+        ))
+        val server = paperConnektMcpServer(PaperLibrary(store, FakeMarkdown(emptyMap()), knowledge), ideas, { false })
+        fun JsonObject.data() = Json.parseToJsonElement(text()).jsonObject
+
+        val all = (1..4).flatMap { page ->
+            val result = server.call("list_graph_papers",
+                """{"graph_id":"large","page":$page,"page_size":200,"detail":"compact"}""").data()
+            assertEquals("777", result["total"]!!.jsonPrimitive.content)
+            assertEquals("4", result["total_pages"]!!.jsonPrimitive.content)
+            result["papers"]!!.jsonArray.map { it.jsonObject }
+        }
+        assertEquals(ids, all.map { it["id"]!!.jsonPrimitive.content })
+        assertTrue(all.none { "abstract" in it })
+        assertEquals("false", all.last()["metadata_available"]!!.jsonPrimitive.content)
+        assertEquals(excluded, all.filter { it["disqualified"]!!.jsonPrimitive.content == "true" }
+            .map { it["id"]!!.jsonPrimitive.content }.toSet())
+
+        val eligible = (1..3).flatMap { page ->
+            val result = server.call("list_graph_papers",
+                """{"graph_id":"large","page":$page,"page_size":200,"detail":"compact","status":"not_disqualified"}""").data()
+            assertEquals("518", result["total"]!!.jsonPrimitive.content)
+            assertEquals("777", result["saved_node_count"]!!.jsonPrimitive.content)
+            result["papers"]!!.jsonArray.map { it.jsonObject["id"]!!.jsonPrimitive.content }
+        }
+        assertEquals(ids.filterNot { it in excluded }, eligible)
+        val disqualified = server.call("list_graph_papers",
+            """{"graph_id":"large","page_size":200,"status":"disqualified"}""").data()
+        assertEquals("259", disqualified["total"]!!.jsonPrimitive.content)
+        val allConnections = (1..5).flatMap { page ->
+            val result = server.call("list_graph_connections",
+                """{"graph_id":"large","page":$page,"page_size":200}""").data()
+            assertEquals("831", result["total"]!!.jsonPrimitive.content)
+            assertEquals("5", result["total_pages"]!!.jsonPrimitive.content)
+            result["connections"]!!.jsonArray.map {
+                val edge = it.jsonObject
+                GraphConnection(edge["from_paper_id"]!!.jsonPrimitive.content, edge["to_paper_id"]!!.jsonPrimitive.content,
+                    ConnectionType.valueOf(edge["type"]!!.jsonPrimitive.content))
+            }
+        }
+        assertEquals(edges, allConnections)
+        assertTrue(server.call("list_graph_papers", """{"graph_id":"large","page_size":201}""").isError())
+        assertTrue(server.call("list_graph_papers", """{"graph_id":"large","status":"approved"}""").isError())
+        assertTrue(server.call("list_graph_papers", """{"graph_id":"large","detail":"unknown"}""").isError())
+        assertTrue(server.call("list_graph_connections", """{"graph_id":"large","page_size":0}""").isError())
     }
 }
 
